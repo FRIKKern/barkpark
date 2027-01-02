@@ -25,7 +25,8 @@ defmodule BarkparkCloud.Web.RouterRollbackTest do
       relay — zero upstream requests, the credential never on the wire, the pin
       untouched
   """
-  use BarkparkCloud.DataCase, async: true
+  # Not async: the rollout's settings are one row, which these tests lock.
+  use BarkparkCloud.DataCase, async: false
   use Oban.Testing, repo: BarkparkCloud.Repo
   import Plug.Test
   import Plug.Conn

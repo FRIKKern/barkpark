@@ -6797,15 +6797,113 @@ defmodule BarkparkCloud.Registry do
   end
 
   @doc """
-  Set (persist) the fleet-wide autoupdate kill switch. Upserts the single
-  `fleet_settings` row; returns the persisted row.
+  The halt and why, from one read: `halted_reason` is set when the rollout stopped
+  by itself, and nil when a person halted it.
   """
-  @spec set_autoupdate_halted(boolean()) ::
-          {:ok, FleetSettings.t()} | {:error, Ecto.Changeset.t()}
+  @spec autoupdate_halt(FleetSettings.t()) :: %{
+          halted: boolean(),
+          halted_reason: String.t() | nil
+        }
+  def autoupdate_halt(settings \\ fleet_settings()) do
+    halted = settings.autoupdate_halted
+    %{halted: halted, halted_reason: if(halted, do: settings.autoupdate_halted_reason)}
+  end
+
+  @doc """
+  Mark the server `pick` returns as in flight, before anybody asks it anything.
+  `{:ok, nil}` when there is none, when the rollout is halted, or when another
+  server is in flight. Under the lock on the settings, so of two rounds one gets a
+  server, and a halt that is being stored counts.
+  """
+  @spec start_autoupdate((-> Barkpark.t() | nil)) :: {:ok, Barkpark.t() | nil} | {:error, term()}
+  def start_autoupdate(pick) when is_function(pick, 0) do
+    Repo.transaction(fn ->
+      with %{autoupdate_halted: false} <- lock_fleet_settings(),
+           [] <- autoupdate_in_flight(),
+           %Barkpark{} = bp <- pick.() do
+        case mark_autoupdate_triggered(bp) do
+          {:ok, marked} -> marked
+          {:error, why} -> Repo.rollback(why)
+        end
+      else
+        _ -> nil
+      end
+    end)
+  end
+
+  @doc """
+  Stop the rollout because a server did not get to the new version. `reason` is
+  what the person who resumes it reads. A halt that is already there stays as it
+  is, with its reason: `:already_halted`. Only `set_autoupdate_halted(false)`, a
+  person's act, starts the rollout again.
+  """
+  @spec stop_autoupdate(String.t()) :: :stopped | :already_halted
+  def stop_autoupdate(reason) when is_binary(reason) do
+    {:ok, result} =
+      Repo.transaction(fn ->
+        case lock_fleet_settings() do
+          %{autoupdate_halted: true} ->
+            :already_halted
+
+          settings ->
+            write_halt!(settings, true, reason)
+            :stopped
+        end
+      end)
+
+    result
+  end
+
+  @doc """
+  `stop_autoupdate/1` at the server `bp`, which is let go: in one transaction it is
+  no longer in flight and, with `pause: grace_seconds`, paused. Nothing of it is
+  stored when any of it fails, or when the rollout was halted already; `bp` is then
+  still in flight and holds the next one back.
+  """
+  @spec stop_autoupdate_at(Barkpark.t(), String.t(), keyword()) :: :stopped | :already_halted
+  def stop_autoupdate_at(%Barkpark{} = bp, reason, opts \\ []) do
+    {:ok, result} =
+      Repo.transaction(fn ->
+        with :stopped <- stop_autoupdate(reason) do
+          if grace = opts[:pause], do: {:ok, _} = pause_autoupdate_unsettled(bp, grace)
+          {:ok, _} = clear_autoupdate_triggered(bp)
+          :stopped
+        end
+      end)
+
+    result
+  end
+
+  @doc """
+  Set (persist) the fleet-wide autoupdate kill switch. Returns the persisted row.
+  Halting a rollout that has stopped by itself keeps its reason; every other change
+  leaves none.
+  """
+  @spec set_autoupdate_halted(boolean()) :: {:ok, FleetSettings.t()} | {:error, term()}
   def set_autoupdate_halted(halted) when is_boolean(halted) do
-    fleet_settings()
-    |> FleetSettings.changeset(%{autoupdate_halted: halted})
-    |> Repo.insert_or_update()
+    Repo.transaction(fn ->
+      case lock_fleet_settings() do
+        %{autoupdate_halted: true} = settings when halted -> settings
+        settings -> write_halt!(settings, halted, nil)
+      end
+    end)
+  end
+
+  defp write_halt!(settings, halted, reason) do
+    settings
+    |> FleetSettings.changeset(%{autoupdate_halted: halted, autoupdate_halted_reason: reason})
+    |> Repo.update!()
+  end
+
+  # The one row, locked until the transaction ends.
+  defp lock_fleet_settings do
+    one = from(f in FleetSettings, lock: "FOR UPDATE")
+
+    Repo.one(one) ||
+      (
+        Repo.insert!(%FleetSettings{}, on_conflict: :nothing)
+        Repo.one!(one)
+      )
   end
 
   # The single fleet_settings row, or an unpersisted default (autoupdate_halted
@@ -6819,7 +6917,12 @@ defmodule BarkparkCloud.Registry do
           {:ok, Barkpark.t()} | {:error, Ecto.Changeset.t()}
   def mark_autoupdate_triggered(%Barkpark{} = bp) do
     bp
-    |> Barkpark.autoupdate_trigger_changeset(%{autoupdate_triggered_at: DateTime.utc_now()})
+    |> Barkpark.autoupdate_trigger_changeset(%{
+      autoupdate_triggered_at: DateTime.utc_now(),
+      # Kept only when it tells the new version from the one that runs now.
+      autoupdate_asked_release:
+        if(bp.update_latest_release != bp.update_running_release, do: bp.update_latest_release)
+    })
     |> Repo.update()
   end
 
@@ -6828,7 +6931,10 @@ defmodule BarkparkCloud.Registry do
           {:ok, Barkpark.t()} | {:error, Ecto.Changeset.t()}
   def clear_autoupdate_triggered(%Barkpark{} = bp) do
     bp
-    |> Barkpark.autoupdate_trigger_changeset(%{autoupdate_triggered_at: nil})
+    |> Barkpark.autoupdate_trigger_changeset(%{
+      autoupdate_triggered_at: nil,
+      autoupdate_asked_release: nil
+    })
     |> Repo.update()
   end
 

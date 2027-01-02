@@ -2161,7 +2161,10 @@ defmodule BarkparkCloud.PayloadKeySetCensusTest do
   # decoded, so the SITE register does not move. The :unread row for
   # `provision_console` left @reconciled in the same change. MEASURED by the
   # PIN CO-EDIT arm on the tree merged with #27647 ("999 -> 444").
-  @go_tag_pinned 444
+  # 444 -> 445 (a rollout that stops by itself says why): `RolloutState` decodes
+  # ONE new NAME, `halted_reason`, which the rollout routes emit. The SITE register
+  # does not move. MEASURED by the PIN CO-EDIT arm ("444 -> 445").
+  @go_tag_pinned 445
 
   # ---------------------------------------------------------------------------
   # THE SITE ARM (dr-w26-bl-go-tag-arm-is-36-percent-blind)
@@ -3634,6 +3637,8 @@ defmodule BarkparkCloud.PayloadKeySetCensusTest do
      "dr-w24-s4 KNOWN OPEN, and the arm found it on its own first run against this tree. The ARMING verdict (armed | unarmed | NULL = not measured) does reach a wire — `operator_fleet_json/1` (router.ex:10377) emits it on the operator arming roster — but NOT the fleet row every `bp cloud` reader decodes, and `grep -rn apply_arming internal/` is EMPTY, so no Go struct decodes it from either route. `operator_fleet_json/1` is not a censused pair, so no arm in this file can say that second half; this row is where it is written down."},
     {"barkpark_json/6", "apply_arming_checked_at",
      "dr-w24-s4 KNOWN OPEN — the freshness stamp of apply_arming, same custody and same measurement as its twin above. Without it an `unarmed` verdict cannot be told from one taken a month ago, which is the whole reason the column exists beside the verdict."},
+    {"barkpark_json/6", "autoupdate_asked_release",
+     "RULED — the rollout worker's own note of what it asked a server in flight for. A person reads it in the rollout's `halted_reason`, when it matters: the server did not get there."},
     {"barkpark_json/6", "studio_callback_urls",
      "RULED — the external-Studio sign-in allowlist (task-74c3c0ab88eb4f53) has its own route, GET /v1/barkparks/:id/studio-callbacks, decoded by cloudclient.StudioCallbacks; the fleet row does not need it on every poll."},
     {"barkpark_json/6", "updated_at",
@@ -3792,8 +3797,11 @@ defmodule BarkparkCloud.PayloadKeySetCensusTest do
   # 119 -> 120 and 32 -> 33 (task-74c3c0ab88eb4f53): `barkparks` gains
   # `studio_callback_urls`, allowlisted off `barkpark_json/6` (its own route
   # reads it). MEASURED by the SCHEMA-SIDE and SERIALIZER-SIDE arms.
-  @schema_field_floor 120
-  @schema_unserialized_floor 33
+  # 120 -> 121 and 33 -> 34: `barkparks` gains `autoupdate_asked_release`,
+  # allowlisted off `barkpark_json/6`. MEASURED by the SCHEMA-SIDE and
+  # SERIALIZER-SIDE arms.
+  @schema_field_floor 121
+  @schema_unserialized_floor 34
 
   # THE MIS-PAIR TRIPWIRE. Name-guessing a serializer is a live hazard:
   # `delivery_json/1` (router.ex:9809) is the NOTIFICATIONS delivery serializer,

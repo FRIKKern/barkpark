@@ -4574,15 +4574,18 @@ func (c *Client) SetAutoupdate(ctx context.Context, id string, patch map[string]
 // out bad). The counters are POINTERS so the CLI renders only what the control
 // plane actually reported: an older CP (or one that ships a leaner envelope from
 // the sibling emission slice) omits them and they stay nil — an honest "not
-// reported", never a fabricated zero. Raw is the envelope bytes verbatim so
+// reported", never a fabricated zero. HaltedReason is set when the rollout stopped
+// by itself: which server did not get to the new version, and why. It is empty when
+// a person halted it, and from an older CP. Raw is the envelope bytes verbatim so
 // `-o json` re-emits the contract without this client becoming a second,
 // drifting definition of it.
 type RolloutState struct {
-	Raw      []byte `json:"-"`
-	Halted   bool   `json:"halted"`
-	InFlight *int   `json:"in_flight"`
-	Behind   *int   `json:"behind"`
-	Eligible *int   `json:"eligible"`
+	Raw          []byte `json:"-"`
+	Halted       bool   `json:"halted"`
+	HaltedReason string `json:"halted_reason"`
+	InFlight     *int   `json:"in_flight"`
+	Behind       *int   `json:"behind"`
+	Eligible     *int   `json:"eligible"`
 }
 
 // rolloutRequest issues one operator-autoupdate call (the shared GET status /

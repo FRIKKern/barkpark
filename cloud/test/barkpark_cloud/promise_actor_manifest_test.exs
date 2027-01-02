@@ -167,7 +167,8 @@ defmodule BarkparkCloud.PromiseActorManifestTest do
   # async: true — every DB touch is inside the SQL sandbox, the config reads are
   # pure, and Oban runs in :manual mode (config/test.exs) so perform_job/2 runs
   # the worker synchronously inside this test's own transaction.
-  use BarkparkCloud.DataCase, async: true
+  # Not async: the rollout's settings are one row, which these tests lock.
+  use BarkparkCloud.DataCase, async: false
   use Oban.Testing, repo: BarkparkCloud.Repo
 
   alias BarkparkCloud.{Accounts, Billing, DeviceAuth, Registry, Repo}

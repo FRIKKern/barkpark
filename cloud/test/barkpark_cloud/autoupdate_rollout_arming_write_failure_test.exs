@@ -109,7 +109,10 @@ defmodule BarkparkCloud.AutoupdateRolloutArmingWriteFailureTest do
     # Every tick: the trigger POST draws the box's 503 `feature_not_configured`,
     # and the arming write that should absorb it fails.
     for _ <- 1..3 do
-      StudioLinkFakeHttpClient.program([{:ok, %{status: 503, body: ~s({"error":{}})}}])
+      StudioLinkFakeHttpClient.program([
+        {:ok, %{status: 503, body: ~s({"error":{"code":"feature_not_configured"}})}}
+      ])
+
       AutoupdateRolloutWorker.perform(%Oban.Job{})
     end
 

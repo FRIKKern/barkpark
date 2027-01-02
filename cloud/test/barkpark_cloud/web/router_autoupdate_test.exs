@@ -4,7 +4,8 @@ defmodule BarkparkCloud.Web.RouterAutoupdateTest do
   policy escape hatch (opt-out / pause / pin). Proves the narrow setter, PATCH
   semantics (absent keys untouched), the ADMIN gate, and team-scope fail-closed.
   """
-  use BarkparkCloud.DataCase, async: true
+  # Not async: the rollout's settings are one row, which these tests lock.
+  use BarkparkCloud.DataCase, async: false
   import Plug.Test
   import Plug.Conn
 
@@ -105,6 +106,13 @@ defmodule BarkparkCloud.Web.RouterAutoupdateTest do
       apply_enabled: apply_enabled,
       check: %{state: state, running_release: "v0.2.24", latest_release: "v0.3.0"}
     })
+  end
+
+  # The same from a box whose last run, one that has just ended, failed.
+  defp failed_body(state, apply_enabled) do
+    failure = %{phase: "build", source: "exit_code", exit_code: 1, tail: []}
+    run = %{mode: "self_update", finished_at: DateTime.utc_now(), failure: failure}
+    self_update_body(state, apply_enabled) |> Jason.decode!() |> Map.merge(run) |> Jason.encode!()
   end
 
   test "team admin sets policy → 200; row updated; blank pin normalized to nil" do
@@ -627,10 +635,11 @@ defmodule BarkparkCloud.Web.RouterAutoupdateTest do
       stale = DateTime.add(DateTime.utc_now(), -30 * 60, :second)
       bp = live_behind(team, %{autoupdate_triggered_at: stale})
 
-      # (1) THE MACHINE LATCHES IT. The wave never settled inside the grace, so
-      # the worker clears the marker and pauses the box for investigation.
+      # (1) THE MACHINE LATCHES IT. The wave never settled inside the grace and the
+      # box says that its run failed, so the worker clears the marker and pauses the
+      # box for investigation.
       StudioLinkFakeHttpClient.program([
-        {:ok, %{status: 200, body: self_update_body("behind", false)}}
+        {:ok, %{status: 200, body: failed_body("behind", false)}}
       ])
 
       AutoupdateRolloutWorker.perform(%Oban.Job{})
@@ -685,7 +694,7 @@ defmodule BarkparkCloud.Web.RouterAutoupdateTest do
       # ARMED (apply_enabled: true) and still `behind` after the grace — a MEASURED
       # failure to land, so the worker contains it.
       StudioLinkFakeHttpClient.program([
-        {:ok, %{status: 200, body: self_update_body("behind", true)}}
+        {:ok, %{status: 200, body: failed_body("behind", true)}}
       ])
 
       AutoupdateRolloutWorker.perform(%Oban.Job{})
