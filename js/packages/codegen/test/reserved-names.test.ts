@@ -64,12 +64,13 @@ describe('generateTypes — reserved names and duplicates', () => {
     expect(ts.getPreEmitDiagnostics(program).map((d) => d.messageText)).toEqual([])
   }
 
-  it('keeps documents distinct from all seven helpers and existing document names', async () => {
+  it('keeps documents distinct from all eight helpers and existing document names', async () => {
     const schemas = [
       'barkparkSlug',
       'barkparkSlugDocument',
       'barkparkSlugDocument2',
       'BarkparkImage',
+      'BarkparkGeopoint',
       'BarkparkReference',
       'BarkparkPortableTextBlock',
       'BarkparkSystemFields',
@@ -86,6 +87,7 @@ describe('generateTypes — reserved names and duplicates', () => {
       const first: BarkparkSlugDocument = {} as BarkparkTypeMap['barkparkSlugDocument']
       const second: BarkparkSlugDocument2 = {} as BarkparkTypeMap['barkparkSlugDocument2']
       const image: BarkparkImageDocument = {} as BarkparkTypeMap['BarkparkImage']
+      const point: BarkparkGeopointDocument = {} as BarkparkTypeMap['BarkparkGeopoint']
       declare const anyDoc: BarkparkAnyDocument
       const all: BarkparkAnyDocument = {} as BarkparkTypeMap[keyof BarkparkTypeMap]
       if (anyDoc._type === 'barkparkSlug') {

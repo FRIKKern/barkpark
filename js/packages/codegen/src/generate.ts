@@ -13,6 +13,7 @@ const GENERATED_TYPES = new Set([
   'BarkparkSystemFields',
   'BarkparkSlug',
   'BarkparkImage',
+  'BarkparkGeopoint',
   'BarkparkReference',
   'BarkparkPortableTextBlock',
   'BarkparkTypeMap',
@@ -156,8 +157,15 @@ function mapField(field: FieldDef, depth: number, builtin: Builtin, path: string
     case 'text':
     case 'color':
     case 'datetime':
+    case 'date':
+    case 'time':
+    case 'url':
+    case 'email':
+    case 'markdown':
       return 'string'
     case 'number':
+    case 'integer':
+    case 'float':
       return 'number'
     case 'boolean':
       return 'boolean'
@@ -165,6 +173,8 @@ function mapField(field: FieldDef, depth: number, builtin: Builtin, path: string
       return 'BarkparkSlug'
     case 'image':
       return 'BarkparkImage'
+    case 'geopoint':
+      return 'BarkparkGeopoint'
 
     // ENUMS
     case 'select': {
@@ -241,6 +251,8 @@ function mapArrayMember(of: FieldDef, depth: number, builtin: Builtin, path: str
       return KEYED_RECORD
     case 'image':
       return 'BarkparkImage & { _key?: string }'
+    case 'geopoint':
+      return 'BarkparkGeopoint & { _key?: string }'
     case 'reference':
       return 'BarkparkReference & { _key?: string }'
     default:
@@ -354,6 +366,14 @@ export interface BarkparkImage {
   url?: string
   assetId?: string
   asset?: { _ref?: string; _type?: string; url?: string }
+}
+
+/** A location with optional altitude. */
+export interface BarkparkGeopoint {
+  _type?: 'geopoint'
+  lat: number
+  lng: number
+  alt?: number
 }
 
 /** A reference value (no target generic). */
