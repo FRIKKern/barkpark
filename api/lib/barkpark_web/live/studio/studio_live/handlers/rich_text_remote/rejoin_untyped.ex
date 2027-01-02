@@ -30,7 +30,9 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.RejoinUntyped do
   alias Barkpark.Content.Revisions
   alias BarkparkWeb.Components.Fields.CompositeField
   alias BarkparkWeb.ScopeHelpers
+  alias BarkparkWeb.Studio.StudioLive.Handlers.HeldFields
   alias BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote
+  alias BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.FormPath
   alias BarkparkWeb.Studio.StudioLive.Handlers.TextConfirmed
 
   @doc """
@@ -55,6 +57,32 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.RejoinUntyped do
   end
 
   def base(_socket, _key, _name, _html, _seen), do: :typed
+
+  @doc """
+  Whether the rich text at `path`, in an object or a row of the Save's doc
+  (`posted`), draws as a value it held in one of those revisions: words
+  stored before, not new ones of A's (`SaveHeld`). A row is found by its
+  `_key`, as its index may be another row's in an older revision. The page
+  reports no digest of its own autosaves there, so none is asked for.
+  """
+  def stored_before?(socket, posted, [key | _] = path) do
+    html = FormPath.get(posted, path)
+
+    with %{doc_id: id} when is_binary(id) <- socket.assigns[:editor_doc],
+         type when is_binary(type) <- socket.assigns[:editor_type] do
+      values =
+        for value <- stored(socket, id, type, key),
+            doc = %{title: nil, content: %{key => value}},
+            {:ok, was} <- [HeldFields.stored_at(doc, posted, path)],
+            uniq: true,
+            do: was
+
+      Enum.any?(values, &drawn_as?(html, &1))
+    else
+      # No document to ask about: not known to be new.
+      _ -> true
+    end
+  end
 
   @doc """
   After a post's holds are put on: for each rejoin hold, the digest the
