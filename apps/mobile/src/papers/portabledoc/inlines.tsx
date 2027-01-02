@@ -85,7 +85,7 @@ function linkText(key: number | string, href: string, label: ReactNode, theme: T
     )
   }
   return (
-    <Text key={key} style={style} onPress={() => openLink(url)}>
+    <Text key={key} style={style} accessibilityRole="link" onPress={() => openLink(url)}>
       {label}
     </Text>
   )

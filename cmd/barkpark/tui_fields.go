@@ -243,10 +243,10 @@ func (m *model) commitFieldEdit() bool {
 	// A field left as it was opened is no edit. Asked of the widget, because
 	// a value it cannot hold whole (a 600-letter string in a 500-letter input)
 	// already differs from the stored one.
-	if m.editSeed != nil && m.openFieldText() == *m.editSeed {
+	val := m.openFieldText()
+	if m.editSeed != nil && val == *m.editSeed {
 		return true
 	}
-	val := m.textInput.Value()
 
 	// Validating field types refuse a bad commit and KEEP the editor open
 	// (the caller leaves editing mode only on true) — Studio surfaces the
@@ -294,21 +294,17 @@ func (m *model) commitFieldEdit() bool {
 	// Schema pattern (validation.pattern): refuse a violating non-empty value
 	// at commit so it never reaches the server's warning pass. An invalid
 	// regex in the schema fails open — enforcement is the server's job.
-	if field.Pattern != "" && val != "" {
+	// Arrays have no single string to match. Skip the pattern entirely.
+	if field.Type != FieldArray && field.Pattern != "" && val != "" {
 		if re, err := regexp.Compile(field.Pattern); err == nil && !re.MatchString(val) {
 			m.setStatus("doesn't match the field's pattern: "+field.Pattern, true)
 			return false
 		}
 	}
-	if m.editingMultiline {
-		// Multi-line widget owns the edit — embedded newlines survive
-		// verbatim into dirtyValues (and the eventual patch mutation).
-		val = m.textArea.Value()
-		if field.Type == FieldArray {
-			// One element per line → JSON array string (trimmed, empties
-			// dropped). saveDocument sends the real array on the wire.
-			val = marshalArrayLines(val)
-		}
+	if m.editingMultiline && field.Type == FieldArray {
+		// One element per line → JSON array string (trimmed, empties
+		// dropped). saveDocument sends the real array on the wire.
+		val = marshalArrayLines(val)
 	}
 
 	// Image fields edit the URL part of the value. An unchanged URL keeps

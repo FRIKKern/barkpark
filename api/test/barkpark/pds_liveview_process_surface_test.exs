@@ -52,7 +52,9 @@ defmodule Barkpark.PdsLiveviewProcessSurfaceTest do
 
   `async: true`: reads committed files and writes only into its own `tmp_dir`.
   """
-  use ExUnit.Case, async: true
+  # Reads the whole tree. The group starts when every test file is loaded, so the
+  # 60 s clock does not run while this lane is still compiling them.
+  use ExUnit.Case, async: true, group: :whole_tree
 
   @moduletag :tmp_dir
 

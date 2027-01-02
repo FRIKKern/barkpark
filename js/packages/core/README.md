@@ -60,7 +60,7 @@ const drafts = await bp.getDocuments('post', ['p1', 'p2'], { perspective: 'draft
 
 // Opt-in server-side block resolution — fill query-shaped PortableDoc task blocks:
 const paper = await bp.doc('paper', 'plan', { resolve: 'tasks' }) // sends ?resolve=tasks
-const papers = await bp.docs('paper', { resolve: 'tasks' })
+const papers = await bp.docs('paper', { resolve: 'tasks' }).find() // first page of papers
 // Without it, every query-shaped task block arrives with its `query` and no `snapshot`, so a
 // renderer that reads `snapshot` (@barkpark/react's task-board among them) draws nothing. With
 // it, the API runs the same resolver Studio runs and swaps each query block for a live,
@@ -77,13 +77,13 @@ const orphans = await bp.getOrphans() // documents with zero edges
 const broken = await bp.getDangling() // references whose target is missing
 
 // Related documents — tag overlap fused with backlinks, each entry carries WHY:
-const { related, count } = await bp.getRelated('p1', { limit: 5 })
+const { related, count: relatedCount } = await bp.getRelated('p1', { limit: 5 })
 related[0].score // fused relatedness; .sources = ['tags'] | ['references'] | both; .shared_tags explains the tag leg
 
 // Weighted-tag registry — browse tags with per-type published counts, biggest first:
 const { tags } = await bp.listTags({ types: ['paper', 'task'] }) // [{ tag, counts: { paper, task }, total }]
 // …and the documents carrying one tag, ranked by that tag's strength (legacy flat carriers last):
-const { documents } = await bp.getTagDocs('search') // [{ doc_id, type, title, strength, rationale, main_tag_match }]
+const { documents: taggedDocs } = await bp.getTagDocs('search') // [{ doc_id, type, title, strength, rationale, main_tag_match }]
 
 // A document's `tags` field is dual-shape (weighted objects OR flat strings) —
 // normalizeTags() collapses either into { names, entries }:

@@ -174,3 +174,24 @@ func TestDocPatchOpsDryRunSendsNothing(t *testing.T) {
 			builtin, code, patches, out)
 	}
 }
+
+func TestDocPatchHelpListsFieldOperations(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "manifest.json")
+	if err := os.WriteFile(path, []byte(docPatchOpsManifestJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BARKPARK_MANIFEST", path)
+
+	out, code := captureExecuteCode(t, []string{"doc", "patch", "--help"})
+	if code != exitOK {
+		t.Fatalf("doc patch --help exited %d:\n%s", code, out)
+	}
+	for _, usage := range []string{
+		"--set ", "--file ", "--unset <field>", "--inc <field>=<number>",
+		"--dec <field>=<number>", "--set-if-missing <field>=<value>",
+	} {
+		if !strings.Contains(out, usage) {
+			t.Errorf("doc patch --help is missing %q:\n%s", usage, out)
+		}
+	}
+}

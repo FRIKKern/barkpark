@@ -39,7 +39,9 @@ defmodule Barkpark.Content.LifecycleDoorCensusTest do
   `update_all` in `barkpark/tasks.ex` and `barkpark/tasks/` even if another
   function builds the query.
   """
-  use ExUnit.Case, async: true
+  # Reads the whole tree. The group starts when every test file is loaded, so the
+  # 60 s clock does not run while this lane is still compiling them.
+  use ExUnit.Case, async: true, group: :whole_tree
 
   @lib Path.expand("../../../lib", __DIR__)
 

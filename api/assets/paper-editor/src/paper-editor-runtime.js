@@ -64,7 +64,8 @@ export const paperEditorRuntimeMethods = Object.freeze({
     this._tableEditStatus.textContent = "";
   },
 
-  _installTableProjectionDoc(doc) {
+  // `install` comes with the call from index.js: this file loads without a page.
+  _installTableProjectionDoc(doc, install = null) {
     if (!this._editor) return false;
     if (JSON.stringify(this._editor.getJSON()) === JSON.stringify(doc)) return true;
     const target = this._editor.schema.nodeFromJSON(doc);
@@ -93,7 +94,7 @@ export const paperEditorRuntimeMethods = Object.freeze({
       }
       return true;
     }
-    this._editor.commands.setContent(doc, { emitUpdate: false });
+    install(this, doc);
     return true;
   },
 
@@ -117,11 +118,13 @@ export const paperEditorRuntimeMethods = Object.freeze({
     this._settleTableLifecycle(false);
     this._discardCardBodyDraft = true;
     this._discardTableDraft = true;
+    this._storedBeforeChoice = this._sourceBlock;
     try {
       this.block = block;
     } finally {
       this._discardCardBodyDraft = false;
       this._discardTableDraft = false;
+      this._storedBeforeChoice = null;
     }
     return true;
   },
@@ -278,6 +281,10 @@ export const paperEditorRuntimeMethods = Object.freeze({
   },
 
   tableMutationResult(op, saved, result) {
+    // A text block gets no copy of its own save back; the answer says that it is stored.
+    if (saved === true && op?.op === "patch-block") {
+      this._sourceBlock = { ...this._sourceBlock, ...JSON.parse(JSON.stringify(op.patch)) };
+    }
     const awaiting = this._tableStructureAwaiting;
     if (op?.op !== "patch-table-structure" || !awaiting ||
         result?.request_id !== awaiting.requestId) return false;

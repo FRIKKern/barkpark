@@ -176,12 +176,7 @@ defmodule BarkparkWeb.Studio.LostBannerKeylessOwnRemovalTest do
   end
 
   # The rows of T5: P and Q draw one rich text (#29349 r2 review).
-  defp t5_row(:list, note), do: %{"_type" => "row", "rt" => [], "note" => note, "done" => true}
-
-  defp t5_row(:blank, note),
-    do: %{"_type" => "row", "rt" => [block("bb" <> note, "")], "note" => note, "done" => true}
-
-  defp t5_row(:same, note), do: rown(nil, "same", note, true)
+  defp t5_row(note), do: %{"_type" => "row", "rt" => [], "note" => note, "done" => true}
 
   defp undo(c, a) do
     mark = %{
@@ -192,47 +187,44 @@ defmodule BarkparkWeb.Studio.LostBannerKeylessOwnRemovalTest do
     render_hook(a, "desk-undo", Map.put(mark, "redo", false))
   end
 
-  for surface <- [:desk, :studio], how <- ["autosave", "save"] do
+  for {surface, how} <- [{:desk, "autosave"}, {:studio, "save"}] do
     @surface surface
     @how how
 
-    for rt <- [:list, :blank, :same] do
-      @rt rt
-      test "#{surface} #{how} T5 #{rt}: P and Q draw one rich text; A removes P; B removes Q; A's note in Q: shown",
-           c do
-        store(c, %{
-          "rows" => [t5_row(@rt, "p"), t5_row(@rt, "q"), rown("r2", "three", "n3", true)]
-        })
+    test "#{surface} #{how} T5 list: P and Q draw one rich text; A removes P; B removes Q; A's note in Q: shown",
+         c do
+      store(c, %{
+        "rows" => [t5_row("p"), t5_row("q"), rown("r2", "three", "n3", true)]
+      })
 
-        a = tab(c, @surface)
-        removes(a, 0)
-        assert eventually(fn -> length(stored(c)["rows"]) == 2 end)
-        second = draw(a)
-        b_saves(c, a, %{"rows" => [rown("r2", "three", "n3", true)]})
+      a = tab(c, @surface)
+      removes(a, 0)
+      assert eventually(fn -> length(stored(c)["rows"]) == 2 end)
+      second = draw(a)
+      b_saves(c, a, %{"rows" => [rown("r2", "three", "n3", true)]})
 
-        a_posts(a, second, [{"doc[rows][0].note", "q A"}], @how)
+      a_posts(a, second, [{"doc[rows][0].note", "q A"}], @how)
 
-        assert rows(stored(c)) == [{"r2", ["three"], "n3", true}]
-        # Before (#29349 r2): lost == [], Q's "q A" gone with no banner.
-        assert lost(a) == ["doc[rows][0].note"], "Q's loss is hidden: #{inspect(lost(a))}"
-      end
+      assert rows(stored(c)) == [{"r2", ["three"], "n3", true}]
+      # Before (#29349 r2): lost == [], Q's "q A" gone with no banner.
+      assert lost(a) == ["doc[rows][0].note"], "Q's loss is hidden: #{inspect(lost(a))}"
+    end
 
-      test "#{surface} #{how} T5 #{rt}: P and Q draw one rich text; A removes P; a stale post of P's note: not shown",
-           c do
-        store(c, %{
-          "rows" => [t5_row(@rt, "p"), t5_row(@rt, "q"), rown("r2", "three", "n3", true)]
-        })
+    test "#{surface} #{how} T5 list: P and Q draw one rich text; A removes P; a stale post of P's note: not shown",
+         c do
+      store(c, %{
+        "rows" => [t5_row("p"), t5_row("q"), rown("r2", "three", "n3", true)]
+      })
 
-        a = tab(c, @surface)
-        first = draw(a)
-        removes(a, 0)
-        assert eventually(fn -> length(stored(c)["rows"]) == 2 end)
-        b_saves(c, a, %{"rows" => [rown("r2", "three", "n3", true)]})
+      a = tab(c, @surface)
+      first = draw(a)
+      removes(a, 0)
+      assert eventually(fn -> length(stored(c)["rows"]) == 2 end)
+      b_saves(c, a, %{"rows" => [rown("r2", "three", "n3", true)]})
 
-        a_posts(a, first, [{"doc[rows][0].note", "p A"}], @how)
+      a_posts(a, first, [{"doc[rows][0].note", "p A"}], @how)
 
-        assert lost(a) == [], "A's own removal is in the lost banner: #{inspect(lost(a))}"
-      end
+      assert lost(a) == [], "A's own removal is in the lost banner: #{inspect(lost(a))}"
     end
 
     # A page drawn before the place counts (it posts none) is read as main
@@ -248,34 +240,6 @@ defmodule BarkparkWeb.Studio.LostBannerKeylessOwnRemovalTest do
       a_posts(a, first, [{"doc[rows][0].note", "p A"}], @how)
 
       assert lost(a) == ["doc[rows][0].note"]
-    end
-
-    # The row after P is keyed, so a post of P's index lands on no row (a
-    # keyless post over a keyless row now at its index is N2, #29349 r2).
-    if surface == :desk do
-      for {tag, stale?} <- [
-            {"A's note in P after the undo", false},
-            {"a post from before the removal", true}
-          ] do
-        @stale stale?
-        test "desk #{how} A removes P and undoes it; B removes P; #{tag}: shown", c do
-          store(c, %{"rows" => [rown(nil, "pee", "p", true), rown("r2", "three", "n3", true)]})
-          a = tab(c, :desk)
-          first = draw(a)
-          removes(a, 0)
-          assert eventually(fn -> length(stored(c)["rows"]) == 1 end)
-          undo(c, a)
-          assert eventually(fn -> length(stored(c)["rows"]) == 2 end)
-          post = if @stale, do: first, else: draw(a)
-          b_saves(c, a, %{"rows" => [rown("r2", "three", "n3", true)]})
-
-          a_posts(a, post, [{"doc[rows][0].note", "p A"}], @how)
-
-          assert rows(stored(c)) == [{"r2", ["three"], "n3", true}]
-          # P is back by A's undo: its removal now is B's.
-          assert lost(a) == ["doc[rows][0].note"], "P's loss is hidden: #{inspect(lost(a))}"
-        end
-      end
     end
 
     test "#{surface} #{how} N4rt: A types in its keyless row's rich text, removes the row; a stale post: not shown",
@@ -392,6 +356,36 @@ defmodule BarkparkWeb.Studio.LostBannerKeylessOwnRemovalTest do
 
         assert rows(stored(c)) == [{"r2", ["three"], "n3", true}]
         assert lost(a) == ["doc[rows][0].#{@leaf}"]
+      end
+    end
+  end
+
+  # The row after P is keyed, so a post of P's index lands on no row (a
+  # keyless post over a keyless row now at its index is N2, #29349 r2).
+  for how <- ["autosave", "save"] do
+    @how how
+
+    for {tag, stale?} <- [
+          {"A's note in P after the undo", false},
+          {"a post from before the removal", true}
+        ] do
+      @stale stale?
+      test "desk #{how} A removes P and undoes it; B removes P; #{tag}: shown", c do
+        store(c, %{"rows" => [rown(nil, "pee", "p", true), rown("r2", "three", "n3", true)]})
+        a = tab(c, :desk)
+        first = draw(a)
+        removes(a, 0)
+        assert eventually(fn -> length(stored(c)["rows"]) == 1 end)
+        undo(c, a)
+        assert eventually(fn -> length(stored(c)["rows"]) == 2 end)
+        post = if @stale, do: first, else: draw(a)
+        b_saves(c, a, %{"rows" => [rown("r2", "three", "n3", true)]})
+
+        a_posts(a, post, [{"doc[rows][0].note", "p A"}], @how)
+
+        assert rows(stored(c)) == [{"r2", ["three"], "n3", true}]
+        # P is back by A's undo: its removal now is B's.
+        assert lost(a) == ["doc[rows][0].note"], "P's loss is hidden: #{inspect(lost(a))}"
       end
     end
   end

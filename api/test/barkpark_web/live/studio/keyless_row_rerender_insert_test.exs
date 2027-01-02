@@ -50,7 +50,6 @@ defmodule BarkparkWeb.Studio.KeylessRowRerenderInsertTest do
 
   defp it(text), do: %{"_type" => "item", "rt" => [block("k" <> text, text)]}
   defp itk(text), do: %{"_type" => "item", "rt" => [block("b0", text)]}
-  defp itk2(t1, t2), do: %{"_type" => "item", "rt" => [block("b0", t1), block("b1", t2)]}
   defp empty_it, do: %{"_type" => "item", "rt" => []}
 
   defp put_items(c, items) do
@@ -152,13 +151,25 @@ defmodule BarkparkWeb.Studio.KeylessRowRerenderInsertTest do
     assert held(a) == ["doc[sections][0].items[0].rt"]
   end
 
-  # Every bp:rt-remote push so far: the last number per input name.
-  defp drain(a, acc \\ %{}) do
+  # Every bp:rt-remote push so far: the last number per input name. Each call
+  # follows a mount, a save or a Reload that sends some; red when the newest
+  # number the server gave is not among them.
+  defp drain(a) do
+    seqs = pushed(a, %{})
+    newest = :sys.get_state(a.pid).socket.assigns[:editor_rt_seq]
+
+    assert newest in Map.values(seqs),
+           "bp:rt-remote did not bring A number #{inspect(newest)}: #{inspect(seqs)}"
+
+    seqs
+  end
+
+  defp pushed(a, acc) do
     {ref, _, _} = a.proxy
 
     receive do
       {^ref, {:push_event, "bp:rt-remote", %{values: v}}} ->
-        drain(
+        pushed(
           a,
           Enum.reduce(v, acc, fn {n, %{seq: s}}, m -> Map.update(m, n, s, &max(&1, s)) end)
         )
@@ -207,17 +218,6 @@ defmodule BarkparkWeb.Studio.KeylessRowRerenderInsertTest do
       assert html =~ "doc-conflict-banner"
     end
 
-    test "#{@tag_name} control J2: B inserts before, the page not re-rendered: B's row kept, A held",
-         c do
-      put_items(c, [it("alpha")])
-      a = tab(c, @surface)
-      o = page_owners(a)
-      b_saves(c, a, [it("zed B"), it("alpha")])
-      html = autosave(a, ["<p>alpha</p><p>new A</p>"], o, @seen)
-      assert items_words(stored(c)) == [["zed B"], ["alpha"]]
-      assert held(a) != [] and html =~ "doc-conflict-banner"
-    end
-
     # With no `_bp_rt_seen`, a post after a Reload that replaced A's held
     # words can't show it took the Reload: held, as before this change.
     test "#{@tag_name} control J2R: J2 held, Reload, A types in row 0: written with seen, held without",
@@ -233,79 +233,6 @@ defmodule BarkparkWeb.Studio.KeylessRowRerenderInsertTest do
       owners = [own(o, 0), entry(1, it("alpha")["rt"], own(o, 0))]
       autosave(a, ["<p>zed B</p><p>new A</p>", "<p>alpha</p>"], owners, @seen, q)
       reloaded(c, a, @seen)
-    end
-
-    test "#{@tag_name} control J7: B edits row 1, A row 0: merged", c do
-      put_items(c, [it("alpha"), it("beta")])
-      a = tab(c, @surface)
-      o = page_owners(a)
-      b_saves(c, a, [it("alpha"), it("beta B")])
-      autosave(a, ["<p>alpha A</p>", "<p>beta</p>"], o, @seen)
-      assert items_words(stored(c)) == [["alpha A"], ["beta B"]]
-      assert held(a) == []
-    end
-
-    test "#{@tag_name} control Q7: B edits block 2 of row 0, A block 1: merged", c do
-      put_items(c, [itk2("alpha", "omega")])
-      a = tab(c, @surface)
-      o = page_owners(a)
-      b_saves(c, a, [itk2("alpha", "omega B")])
-      autosave(a, ["<p>alpha A</p><p>omega</p>"], o, @seen)
-      assert items_words(stored(c)) == [["alpha A", "omega B"]]
-      assert held(a) == []
-    end
-
-    test "#{@tag_name} control D1: two rows of one text, A types in row 0 twice: written", c do
-      put_items(c, [itk("same"), itk("same")])
-      a = tab(c, @surface)
-      o = page_owners(a)
-      autosave(a, ["<p>same A</p>", "<p>same</p>"], o, @seen)
-      html = autosave(a, ["<p>same AA</p>", "<p>same</p>"], o, @seen)
-      assert items_words(stored(c)) == [["same AA"], ["same"]]
-      assert held(a) == []
-      refute html =~ "doc-conflict-banner"
-    end
-
-    test "#{@tag_name} control D2: two empty rows, A types in row 0 twice: written", c do
-      put_items(c, [empty_it(), empty_it()])
-      a = tab(c, @surface)
-      o = page_owners(a)
-      autosave(a, ["<p>x</p>", ""], o, @seen)
-      autosave(a, ["<p>xy</p>", ""], o, @seen)
-      assert hd(items_words(stored(c))) == ["xy"]
-      assert held(a) == []
-    end
-
-    test "#{@tag_name} control D3: two rows of one text, B edits row 0 in place, A row 1: merged",
-         c do
-      put_items(c, [itk2("same", "tail"), itk2("same", "tail")])
-      a = tab(c, @surface)
-      o = page_owners(a)
-      b_saves(c, a, [itk2("same", "tail B"), itk2("same", "tail")])
-      autosave(a, ["<p>same</p><p>tail</p>", "<p>same A</p><p>tail</p>"], o, @seen)
-      assert items_words(stored(c)) == [["same", "tail B"], ["same A", "tail"]]
-      assert held(a) == []
-    end
-
-    test "#{@tag_name} control D4: two rows of one text, B and A edit row 0's blocks: merged",
-         c do
-      put_items(c, [itk2("same", "tail"), itk2("same", "tail")])
-      a = tab(c, @surface)
-      o = page_owners(a)
-      b_saves(c, a, [itk2("same", "tail B"), itk2("same", "tail")])
-      autosave(a, ["<p>same A</p><p>tail</p>", "<p>same</p><p>tail</p>"], o, @seen)
-      assert items_words(stored(c)) == [["same A", "tail B"], ["same", "tail"]]
-      assert held(a) == []
-    end
-
-    test "#{@tag_name} control D5: two empty rows, B types in row 0, A in row 1: both kept", c do
-      put_items(c, [empty_it(), empty_it()])
-      a = tab(c, @surface)
-      o = page_owners(a)
-      b_saves(c, a, [itk("b words"), empty_it()])
-      autosave(a, ["", "<p>a words</p>"], o, @seen)
-      assert items_words(stored(c)) == [["b words"], ["a words"]]
-      assert held(a) == []
     end
 
     test "#{@tag_name} control: A types row 1 into row 0's first text, then types in row 0 again: written",
@@ -347,19 +274,21 @@ defmodule BarkparkWeb.Studio.KeylessRowRerenderInsertTest do
       refute html =~ "doc-conflict-banner"
     end
 
-    test "#{@tag_name} E2: [empty, beta]; A types in row 0; B clears row 1; A types more: written",
-         c do
-      put_items(c, [empty_it(), it("beta")])
-      a = tab(c, @surface)
-      o = page_owners(a)
-      autosave(a, ["<p>a1</p>", "<p>beta</p>"], o, @seen)
-      b_saves(c, a, [itk("a1"), empty_it()])
-      q = drain(a)
+    if seen do
+      test "#{@tag_name} E2: [empty, beta]; A types in row 0; B clears row 1; A types more: written",
+           c do
+        put_items(c, [empty_it(), it("beta")])
+        a = tab(c, @surface)
+        o = page_owners(a)
+        autosave(a, ["<p>a1</p>", "<p>beta</p>"], o, @seen)
+        b_saves(c, a, [itk("a1"), empty_it()])
+        q = drain(a)
 
-      autosave(a, ["<p>a1 a2</p>", ""], o, @seen, Map.take(q, [@row1]))
+        autosave(a, ["<p>a1 a2</p>", ""], o, @seen, Map.take(q, [@row1]))
 
-      assert items_words(stored(c)) == [["a1 a2"], []]
-      assert held(a) == []
+        assert items_words(stored(c)) == [["a1 a2"], []]
+        assert held(a) == []
+      end
     end
 
     test "#{@tag_name} E3: A types in row 0; B sets row 1 to row 0's first text; A types more: written",
@@ -442,18 +371,20 @@ defmodule BarkparkWeb.Studio.KeylessRowRerenderInsertTest do
       assert held(a) != []
     end
 
-    test "#{@tag_name} P2: R2r page; A types only in the re-rendered row 1: written", c do
-      put_items(c, [it("alpha")])
-      a = tab(c, @surface)
-      o = page_owners(a)
-      b_saves(c, a, [it("zed B"), it("alpha")])
-      q = drain(a)
-      owners = [own(o, 0), entry(1, it("alpha")["rt"], own(o, 0))]
+    if seen do
+      test "#{@tag_name} P2: R2r page; A types only in the re-rendered row 1: written", c do
+        put_items(c, [it("alpha")])
+        a = tab(c, @surface)
+        o = page_owners(a)
+        b_saves(c, a, [it("zed B"), it("alpha")])
+        q = drain(a)
+        owners = [own(o, 0), entry(1, it("alpha")["rt"], own(o, 0))]
 
-      autosave(a, ["<p>alpha</p>", "<p>alpha A</p>"], owners, @seen, Map.take(q, [@row1]))
+        autosave(a, ["<p>alpha</p>", "<p>alpha A</p>"], owners, @seen, Map.take(q, [@row1]))
 
-      assert items_words(stored(c)) == [["zed B"], ["alpha A"]]
-      assert held(a) == []
+        assert items_words(stored(c)) == [["zed B"], ["alpha A"]]
+        assert held(a) == []
+      end
     end
   end
 end

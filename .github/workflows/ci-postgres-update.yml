@@ -29,7 +29,15 @@ jobs:
         run: |
           set -euo pipefail
           locked=$(cat .github/ci-postgres.digest)
-          official=$(docker buildx imagetools inspect --format '{{json .Manifest}}' public.ecr.aws/docker/library/postgres:15 | jq -er .digest)
+          # The registry answers 429 when runners share an address, so ask again.
+          official=""
+          for wait in 15 30 45 60 0; do
+            official=$(docker buildx imagetools inspect --format '{{json .Manifest}}' mirror.gcr.io/library/postgres:15 | jq -er .digest) && break
+            official=""
+            echo "No answer from the registry. Waiting $wait seconds."
+            sleep "$wait"
+          done
+          [[ -n "$official" ]] || { echo "::error::The registry gave no digest in five tries"; exit 1; }
           echo "locked   $locked"
           echo "official $official"
           echo "official=$official" >> "$GITHUB_OUTPUT"

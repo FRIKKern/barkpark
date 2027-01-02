@@ -162,7 +162,7 @@ func stampPinTextProblem(pin stampPin, criteria []string) string {
 	}
 	return fmt.Sprintf(
 		"the criterion at index %d (#%d as boards number them) does NOT start with the wording you pinned — nothing was sent.\n  you pinned:      %q\n  the store holds: %q\nEither the list MOVED since you wrote the pin (re-read it and re-pin) or the pin was written for a different row.",
-		pin.index, pin.index+1, truncateCell(pin.prefix, 72), truncateCell(strings.TrimSpace(stored), 72))
+		pin.index, pin.index+1, truncateReport(pin.prefix, 72), truncateReport(strings.TrimSpace(stored), 72))
 }
 
 // stampPinReadbackProblem is the AFTER half (criterion 2 of the row): the
@@ -178,7 +178,7 @@ func stampPinReadbackProblem(pin stampPin, index int, storedCriterion string) st
 	}
 	return fmt.Sprintf(
 		"the evidence landed on a criterion that does NOT start with the wording you pinned — pinned %q, the store holds %q at index %d (#%d as boards number them). The write happened; it happened on a row you never named.",
-		truncateCell(pin.prefix, 72), truncateCell(strings.TrimSpace(storedCriterion), 72), index, index+1)
+		truncateReport(pin.prefix, 72), truncateReport(strings.TrimSpace(storedCriterion), 72), index, index+1)
 }
 
 // refuseMisalignedExpectPin runs the BEFORE half and returns the parsed pin for

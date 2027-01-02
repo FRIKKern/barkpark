@@ -1,4 +1,5 @@
-// Redo with nothing left to redo, pressed with real keys in Chromium, WebKit and Firefox.
+// Undo and redo, pressed with real keys in Chromium, WebKit and Firefox: redo with nothing left to redo, and a letter
+// typed right after a paste, which is a step of its own.
 // Run: PLAYWRIGHT_DIR="$(npm root -g)/playwright" node --test hosts/redo.mjs
 import assert from "node:assert/strict";
 import { focusEditor, inEachBrowser, openPage, words } from "./real-keys.mjs";
@@ -37,7 +38,57 @@ async function press(page, chord, times = 1) {
   return seen;
 }
 
+// Puts `text` on the clipboard as a person does, selected in the page and copied, and goes back to where the caret was.
+async function copy(page, text) {
+  await page.evaluate((value) => {
+    const from = Object.assign(document.createElement("textarea"), { value });
+    document.body.prepend(from);
+    from.focus();
+    from.select();
+  }, text);
+  await page.keyboard.press("Control+c");
+  await page.evaluate(() => document.querySelector("textarea").remove());
+  await focusEditor(page);
+  await page.evaluate(() => {
+    window.host._editor.commands.setTextSelection(7);
+    window.at = {};
+    document.addEventListener("paste", (event) => { window.at.paste = event.timeStamp; }, true);
+    document.addEventListener("keydown", (event) => { if (event.key.length === 1 && !event.ctrlKey) window.at.letter ??= event.timeStamp; }, true);
+  });
+}
+
+// Control+V, `wait` ms, `letters`. Gives how many ms the browser itself saw between the paste and the first letter.
+async function pasteThenType(page, browser, wait, letters) {
+  await page.keyboard.press("Control+v");
+  if (wait) await page.waitForTimeout(wait);
+  await page.keyboard.type(letters);
+  const { paste, letter } = await page.evaluate(() => window.at);
+  const name = browser.browserType().name();
+  assert.notEqual(paste, undefined, `${name}: Control+V gave the page no paste, so this browser has shown nothing here`);
+  assert.equal(await words(page), OIL.replace("oil", `oil${letters}`), `${name}: the pasted words and then the letters are in the page`);
+  return Math.round(letter - paste);
+}
+
 inEachBrowser(async (t, browser) => {
+  for (const wait of [0, 20, 50, 100, 300]) await t.test(`${CANVAS}: paste, ${wait} ms, a letter, undo`, async () => {
+    const page = await open(browser, "Linux x86_64", CANVAS);
+    await copy(page, " oil");
+    const ms = await pasteThenType(page, browser, wait, "s");
+    assert.deepEqual(await press(page, "Control+z", 2), [OIL, PLAIN],
+      `the letter came ${ms} ms after the paste: the first undo takes the letter alone, the second takes the paste`);
+    assert.deepEqual(await press(page, "Control+Shift+z", 2), [OIL, OIL.replace("oil", "oils")],
+      `the letter came ${ms} ms after the paste: redo brings back the paste, then the letter`);
+    await page.close();
+  });
+
+  await t.test(`${CANVAS}: letters typed one after another after a paste are one step`, async () => {
+    const page = await open(browser, "Linux x86_64", CANVAS);
+    await copy(page, " oil");
+    const ms = await pasteThenType(page, browser, 0, " can");
+    assert.deepEqual(await press(page, "Control+z", 2), [OIL, PLAIN], `the first letter came ${ms} ms after the paste`);
+    await page.close();
+  });
+
   for (const [platform, mod] of [["Linux x86_64", "Control"], ["MacIntel", "Meta"]]) for (const tag of [CANVAS, EDITOR]) {
     for (const [chord, key] of [[`${mod}+Shift+z`, "z"], [`${mod}+Shift+Z`, "Z"], ["Control+y", "y"]]) {
       // Ctrl+Y is no redo on a Mac, so there the first press brings nothing back either.

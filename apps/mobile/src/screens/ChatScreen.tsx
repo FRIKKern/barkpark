@@ -381,6 +381,7 @@ export function ChatScreen({
       <View style={[styles.center, { backgroundColor: theme.bg }]}>
         <ActivityIndicator color={theme.accent} />
         <Text style={[styles.muted, { color: theme.textMuted }]}>Loading sessions…</Text>
+        {shelf === 'archived' && shelfToggle}
       </View>
     )
   }
@@ -392,25 +393,6 @@ export function ChatScreen({
         <Pressable accessibilityRole="button" onPress={retry}>
           <Text style={[styles.link, { color: theme.accent }]}>Try again</Text>
         </Pressable>
-      </View>
-    )
-  }
-
-  if (ordered.length === 0) {
-    return (
-      <View style={[styles.center, { backgroundColor: theme.bg }]}>
-        <Text style={[styles.body, { color: theme.text }]}>
-          {shelf === 'active' ? 'No chat sessions yet.' : 'Nothing archived.'}
-        </Text>
-        <Text style={[styles.muted, { color: theme.textMuted }]}>
-          {shelf === 'active'
-            ? 'Sessions on this workspace show up here.'
-            : 'Swipe a session left on the list to archive it.'}
-        </Text>
-        {transientLines}
-        <Pressable accessibilityRole="button" onPress={retry}>
-          <Text style={[styles.link, { color: theme.accent }]}>Refresh</Text>
-        </Pressable>
         {shelfToggle}
       </View>
     )
@@ -419,7 +401,7 @@ export function ChatScreen({
   return (
     <FlatList
       style={{ backgroundColor: theme.bg }}
-      contentContainerStyle={styles.listContent}
+      contentContainerStyle={[styles.listContent, ordered.length === 0 && styles.emptyList]}
       data={ordered}
       keyExtractor={(item) => item.session.id}
       refreshControl={
@@ -434,6 +416,21 @@ export function ChatScreen({
             {shelfToggle}
           </View>
           {transientLines}
+        </View>
+      }
+      ListEmptyComponent={
+        <View style={styles.center}>
+          <Text style={[styles.body, { color: theme.text }]}>
+            {shelf === 'active' ? 'No chat sessions yet.' : 'Nothing archived.'}
+          </Text>
+          <Text style={[styles.muted, { color: theme.textMuted }]}>
+            {shelf === 'active'
+              ? 'Sessions on this workspace show up here.'
+              : 'Swipe a session left on the list to archive it.'}
+          </Text>
+          <Pressable accessibilityRole="button" onPress={refresh}>
+            <Text style={[styles.link, { color: theme.accent }]}>Refresh</Text>
+          </Pressable>
         </View>
       }
       ListFooterComponent={
@@ -630,7 +627,7 @@ function SessionRow({
         {stalled && <Text style={[styles.stateLabel, { color: theme.danger }]}>stalled</Text>}
         {session.message_count !== undefined && session.message_count > 0 && (
           <Text style={[styles.metaText, { color: theme.textMuted }]}>
-            {session.message_count} messages
+            {session.message_count} {session.message_count === 1 ? 'message' : 'messages'}
           </Text>
         )}
         {session.last_active_at !== undefined && (
@@ -664,6 +661,7 @@ const styles = StyleSheet.create({
   // paddingTop clears the status bar — this tab draws edge-to-edge with no
   // header slab of its own.
   listContent: { paddingHorizontal: 20, paddingTop: 58, paddingBottom: 12 },
+  emptyList: { flexGrow: 1 },
   shelfBar: {
     flexDirection: 'row',
     alignItems: 'baseline',

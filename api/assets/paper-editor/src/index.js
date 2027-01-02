@@ -25,6 +25,7 @@ import { HeadingSource } from "./heading-source.js";
 import { ParagraphSource } from "./paragraph-source.js";
 import { RedoKeys } from "./redo-keys.js";
 import { portableTextBoundary } from "./portable-text-boundary.js";
+import { contentOf, installFromOutside, keepOthersOnUndo } from "./block-from-outside.js";
 import { PortableLink as Link } from "./link-mark.js";
 import Placeholder from "@tiptap/extension-placeholder";
 import Typography from "@tiptap/extension-typography";
@@ -150,7 +151,8 @@ class BpPaperEditor extends HTMLElement {
     // attribute value editable="false" disables editing — a presence-boolean
     // can't express default-true, hence the by-value convention.
     this._editable = true;
-    this._sourceBlock = null;
+    this._sourceBlock = null; // the block as last stored
+    this._storedBeforeChoice = null; // the same, while "Use latest" puts theirs in
     this._cardBodyEditable = true;
     this._cardBodyDraftJSON = null;
     this._cardBodyAwaitingContents = [];
@@ -189,12 +191,11 @@ class BpPaperEditor extends HTMLElement {
 
     const block = this._readBlock();
     this._editorMode = this.getAttribute("data-editor-mode") || "block";
+    this._sourceBlock = JSON.parse(JSON.stringify(block));
     if (this._editorMode === "card-body") {
-      this._sourceBlock = JSON.parse(JSON.stringify(block));
       this._cardBodyEditable = cardBodyProjection(block).editable;
       this._editable = this._editable && this._cardBodyEditable;
     } else if (this._editorMode === "table") {
-      this._sourceBlock = JSON.parse(JSON.stringify(block));
       this._tableEditable = tableProjection(block).editable;
       this._editable = this._editable && this._tableEditable && !this._tableStructureAwaiting;
     }
@@ -304,9 +305,7 @@ class BpPaperEditor extends HTMLElement {
         Valueref,
         InlineOpaque,
       ],
-      content: this._editorMode === "card-body"
-        ? cardBodyProjection(block).doc
-        : this._editorMode === "table" ? tableProjection(block).doc : blockToTiptap(block),
+      content: contentOf(this, block),
       editorProps: {
         // While the slash menu is open it OWNS the navigation keys (↑/↓/Enter/
         // Esc/Tab) — return true so ProseMirror does not also act on them.
@@ -379,6 +378,8 @@ class BpPaperEditor extends HTMLElement {
       onBlur: () => { if (this._bubble) this._bubble.update(); },
       onFocus: () => { if (this._bubble) this._bubble.update(); },
     });
+
+    keepOthersOnUndo(this);
 
     // Selection format toolbar (B6) — B / I / </> / link, shown on a non-empty
     // text selection. Hand-rolled (no tippy) and fully decoupled from the
@@ -463,7 +464,7 @@ class BpPaperEditor extends HTMLElement {
   }
 
   _installTableProjectionDoc(doc) {
-    return paperEditorRuntimeMethods._installTableProjectionDoc.call(this, doc);
+    return paperEditorRuntimeMethods._installTableProjectionDoc.call(this, doc, installFromOutside);
   }
 
   resolveConflictWithServerBlock(block) {
@@ -673,7 +674,7 @@ class BpPaperEditor extends HTMLElement {
           }
           if (this._discardCardBodyDraft) {
             this._sourceBlock = JSON.parse(JSON.stringify(value));
-            this._editor.commands.setContent(projection.doc, { emitUpdate: false });
+            installFromOutside(this, projection.doc);
           }
           return;
         }
@@ -692,10 +693,11 @@ class BpPaperEditor extends HTMLElement {
         if (!preservesDraft) {
           this._cardBodyDraftJSON = null;
           this._cardBodyDirtyToken = null;
-          this._editor.commands.setContent(projection.doc, { emitUpdate: false });
+          installFromOutside(this, projection.doc);
         }
       } else {
-        this._editor.commands.setContent(blockToTiptap(value), { emitUpdate: false });
+        this._sourceBlock = JSON.parse(JSON.stringify(value));
+        installFromOutside(this, blockToTiptap(value));
       }
     }
   }

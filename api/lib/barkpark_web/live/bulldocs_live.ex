@@ -883,7 +883,10 @@ defmodule BarkparkWeb.BulldocsLive do
          error: outdated_canvas_error(context)
        }, socket}
     else
-      case Edit.apply_ops(socket, ops, request_id, is_map(params) && params["if_rev"], context) do
+      save = [keep_mine: is_map(params) && params["keep_mine"]]
+      if_rev = is_map(params) && params["if_rev"]
+
+      case Edit.apply_ops(socket, ops, request_id, if_rev, context, save) do
         {:ok, socket, receipt, outcome} ->
           {:reply,
            Edit.receipt_result(receipt, request_id, outcome)

@@ -30,6 +30,16 @@ const KNOWN_TYPES = new Set([
 
 type Params = Promise<{ type: string; slug: string }>;
 
+// Next 16.3.6 re-encodes dynamic segments for the page. Metadata gets the
+// matched values directly, so decoding there would change a literal "%20".
+function decodePageSegment(segment: string): string {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    notFound();
+  }
+}
+
 export async function generateMetadata({
   params,
 }: {
@@ -59,8 +69,10 @@ export async function generateMetadata({
 }
 
 export default async function DetailPage({ params }: { params: Params }) {
-  const { type, slug } = await params;
+  const encoded = await params;
+  const type = decodePageSegment(encoded.type);
   if (!KNOWN_TYPES.has(type)) notFound();
+  const slug = decodePageSegment(encoded.slug);
 
   // getDocument is React-cached, so this re-fetch dedups with generateMetadata's
   // call within the same request — one upstream hit, not two.
