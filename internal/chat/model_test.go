@@ -270,10 +270,33 @@ func TestLeaveSessionPatchesContinuity(t *testing.T) {
 	if f.patched["draft"] != "edited draft to persist" {
 		t.Fatalf("patch must carry the edited draft, got %v", f.patched["draft"])
 	}
-	if f.patched["mode"] != "plan" || f.patched["model_choice"] != "sonnet" || f.patched["effort_choice"] != "low" {
-		t.Fatalf("patch must carry the writable continuity set, got %v", f.patched)
+	if f.patched["mode"] != "plan" || f.patched["effort_choice"] != "low" {
+		t.Fatalf("patch must carry the mode and the effort, got %v", f.patched)
 	}
 	_ = cmd
+}
+
+// TestLeavingKeepsAModelChosenElsewhere: this chat has no model menu, so the
+// model it opened with is not a choice made here. Sent back on the way out, it
+// would undo one made in Studio in the meantime.
+func TestLeavingKeepsAModelChosenElsewhere(t *testing.T) {
+	f := &fakeTransport{}
+	m := newTestModel(f)
+	m = m.openSession(Session{ID: "s1", Mode: "plan", ModelChoice: "opus"})
+
+	// Somebody picks Fable in Studio while the chat is open here.
+	stored := map[string]any{"model_choice": "fable"}
+
+	runCmd(m.patchContinuityCmd())
+	if f.patchedID != "s1" {
+		t.Fatalf("leaving must patch the session, got %q", f.patchedID)
+	}
+	for k, v := range f.patched {
+		stored[k] = v
+	}
+	if stored["model_choice"] != "fable" {
+		t.Fatalf("leaving put the model back to %v, want the fable chosen elsewhere", stored["model_choice"])
+	}
 }
 
 // TestSendEffectPosts proves the reducer→transport bridge: a SendEffect turns

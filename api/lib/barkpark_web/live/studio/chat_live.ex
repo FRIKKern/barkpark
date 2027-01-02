@@ -52,8 +52,8 @@ defmodule BarkparkWeb.Studio.ChatLive do
   alias Barkpark.StudioChat.TaskTransition
   alias Barkpark.StudioChat.TaskLedgerScope
   alias BarkparkWeb.ChatSendFailure
-  alias BarkparkWeb.Studio.{ChatAttachmentChip, ChatHostGate, ChatReopen, ChatSteer}
-  alias BarkparkWeb.Studio.{ChatPlanToggle, ChatQueued, CodexFailureLine}
+  alias BarkparkWeb.Studio.{ChatAttachmentChip, ChatHostGate, ChatModel, ChatReopen, ChatSteer}
+  alias BarkparkWeb.Studio.{ChatPlanToggle, ChatQueued, ClaudeFailureLine}
   alias BarkparkWeb.Studio.Desk.Navbar
   alias BarkparkWeb.Studio.ChatTaskSeam
   alias BarkparkWeb.Studio.ChatToolRenderer
@@ -553,7 +553,7 @@ defmodule BarkparkWeb.Studio.ChatLive do
         {:noreply,
          socket
          |> clear_persisted_draft()
-         |> append_message(:system, "Usage: /model default · haiku · sonnet · opus · fable")
+         |> append_message(:system, ChatModel.usage_text())
          |> clear_composer()}
 
       :task_usage ->
@@ -1227,16 +1227,12 @@ defmodule BarkparkWeb.Studio.ChatLive do
     end
   end
 
-  # Switch the brain (header picker, /model). `choice` is a normalized alias or nil (CLI default).
+  # Switch the brain (header picker, /model). `choice` is a normalized alias or
+  # nil (this server's default). ChatModel steers and saves.
   defp change_model(socket, choice) do
     with nil <- host_refused(socket, :steer),
-         {:ok, _} <- ChatSteer.steer(socket.assigns, %{model: choice || "default"}) do
-      label = if choice, do: model_label(choice), else: "the CLI default"
-      if sid = socket.assigns[:store_session_id], do: StudioChat.set_model_choice(sid, choice)
-
-      socket
-      |> assign(model_choice: choice || "default")
-      |> append_message(:system, "Model → #{label}.")
+         {:ok, changed, line} <- ChatModel.change(socket.assigns, choice) do
+      socket |> assign(changed) |> append_message(:system, line)
     else
       {:error, line} -> append_message(socket, :system, line)
       refused -> refused
@@ -1384,7 +1380,9 @@ defmodule BarkparkWeb.Studio.ChatLive do
              |> assign(status: :ready)}
 
           blocks ->
-            case ChatHostGate.send_turn(socket.assigns, session, blocks) do
+            runtime = ChatModel.for_turn(session, socket.assigns)
+
+            case ChatHostGate.send_turn(socket.assigns, runtime, blocks) do
               :ok ->
                 # With images, upgrade the phase-1 text echo to the full bubble
                 # (text + thumbnails) now that the stored data-URIs exist.
@@ -1529,16 +1527,18 @@ defmodule BarkparkWeb.Studio.ChatLive do
   # map with the reason. Without a clause they fell to the bare %Runtime.Event{}
   # catch-all below and rendered NOTHING — a hard failure left the transcript
   # silent (recorder.ex records these kinds; only this LiveView surface was dark).
-  # Surface the reason as an honest :system line (CodexFailureLine; a retrying
-  # error says so). An error that ends the turn puts down what was written, as the
-  # Recorder stores it; a mid-stream malformed line does not settle the turn.
+  # Surface the reason as an honest :system line (ClaudeFailureLine for a host's
+  # Claude, else CodexFailureLine; a retrying error says so). An error that ends the
+  # turn puts down what was written, as the Recorder stores it; a mid-stream
+  # malformed line does not settle the turn.
   def handle_info(
         {:studio_chat_runtime_event, %Runtime.Event{kind: kind} = event},
         socket
       )
       when kind in [:protocol_error, :error, :process_failed] do
     socket = ChatQueued.failed(socket, event, &commit_streaming/1)
-    {:noreply, append_message(socket, :system, CodexFailureLine.line(event))}
+    line = ClaudeFailureLine.event(event, socket.assigns.model_choice)
+    {:noreply, append_message(socket, :system, line)}
   end
 
   def handle_info({:studio_chat_runtime_event, %Runtime.Event{}}, socket),
@@ -1743,10 +1743,9 @@ defmodule BarkparkWeb.Studio.ChatLive do
     socket =
       cond do
         # Runtime auth guard (chat-task-hands, charter decision 5): an unauthed
-        # turn's terminal result says `subtype:"success"` BUT `is_error:true` /
-        # `terminal_reason:"api_error"` (captured wire truth —
-        # fixtures/claude_chat/unauthed_stream.ndjson). This clause runs FIRST:
-        # subtype alone is never trusted.
+        # turn's terminal result says `subtype:"success"` BUT `is_error:true`
+        # with the login's own status or text (ClaudeResult). This clause runs
+        # FIRST: subtype alone is never trusted.
         Runtime.auth_failure?(socket.assigns.provider, ev) ->
           flag_auth_failure(socket)
 
@@ -1757,7 +1756,11 @@ defmodule BarkparkWeb.Studio.ChatLive do
           append_message(socket, :system, "⊘ Interrupted — the session is still live.")
 
         true ->
-          append_message(socket, :system, "The turn ended with an error (#{ev["subtype"]}).")
+          append_message(
+            socket,
+            :system,
+            ClaudeFailureLine.result(ev, socket.assigns.model_choice)
+          )
       end
 
     socket = record_result(socket, ev)
@@ -1773,6 +1776,12 @@ defmodule BarkparkWeb.Studio.ChatLive do
        interrupt_requested: false
      )
      |> refresh_sessions()}
+  end
+
+  # Which model answers, and the line when it is not the chosen one (ModelChoice).
+  def handle_info({:chat_model_notice, id, note}, %{assigns: %{store_session_id: id}} = socket) do
+    socket = assign(socket, ChatModel.noticed(socket.assigns, note))
+    {:noreply, maybe_line(socket, note.line)}
   end
 
   # The async AI title landed (the store's clobber guard already refused any
@@ -3935,29 +3944,12 @@ defmodule BarkparkWeb.Studio.ChatLive do
                     spawn as `--model` and steers a live session via the set_model
                     control frame; the dim mono suffix is FACT (the answering model
                     observed off the last init/result), sitting beside its intent. --%>
-              <form phx-change="set-model" style="display: inline-flex; align-items: center; gap: 6px;">
-                <span class="bp-select bp-select-strong">
-                <select
-                  name="model"
-                  aria-label={gettext("Model")}
-                >
-                  <option value="default" selected={@model_choice == "default"}>
-                    <%= gettext("Model") %>
-                  </option>
-                  <option :for={m <- Runtime.capabilities(@provider).models} value={m} selected={m == @model_choice}>
-                    <%= model_label(m) %>
-                  </option>
-                </select>
-                </span>
-                <span
-                  :if={@init && @init.model}
-                  class="text-xs text-dim"
-                  style="font-family: var(--font-mono);"
-                  title={gettext("The answering model, as reported by the CLI")}
-                >
-                  <%= @init.model %>
-                </span>
-              </form>
+              <ChatModel.picker
+                provider={@provider}
+                choice={@model_choice}
+                answered={@init && @init.model}
+                unreported={ChatModel.unreported?(@execution_target, @init, @messages)}
+              />
               <%!-- Effort picker (wave 9, charter D48): composed with the model as
                     one "Fable high" group — dark model beside dim effort reads as a
                     pair. It is intent-only (rides the next spawn as `--effort`); a
@@ -4835,10 +4827,11 @@ defmodule BarkparkWeb.Studio.ChatLive do
             )
             |> assign(session: nil, status: :offline)
 
-          {:error, reason} when reason in [:host_execution_not_permitted, :host_admin_required] ->
+          {:error, reason}
+          when reason in [:host_execution_not_permitted, :host_admin_required, :no_chat_model] ->
             socket
             |> append_message(:system, spawn_error_text(reason))
-            |> assign(session: nil, status: :offline)
+            |> assign(session: nil, status: ChatModel.refused_status(reason, socket.assigns))
 
           {:error, reason} ->
             Logger.warning("studio chat: failed to create session row: #{inspect(reason)}")
@@ -4863,7 +4856,7 @@ defmodule BarkparkWeb.Studio.ChatLive do
 
   # A principal the spawn would refuse creates no row (ChatHostGate).
   defp create_session_row(socket, id, scope),
-    do: ChatHostGate.create_session(socket.assigns, id, scope)
+    do: ChatModel.create_session(socket.assigns, id, scope)
 
   # Bring the runtime up for `store_id` (fresh: `--session-id`; reopen:
   # `--resume`) — via the RECORDER, never a tab-owned process (wave 4, charter
@@ -4883,6 +4876,7 @@ defmodule BarkparkWeb.Studio.ChatLive do
 
     # A managed host turn is the instance owner's alone (ChatHostGate).
     with :ok <- ChatHostGate.authorize_spawn(socket.assigns, store_session),
+         {:ok, model, line} <- ChatModel.settle(socket.assigns, store_session),
          {:ok, recorder} <-
            Recorder.ensure(%{
              session_id: store_id,
@@ -4894,12 +4888,7 @@ defmodule BarkparkWeb.Studio.ChatLive do
              cwd: Runtime.cwd(socket.assigns.provider),
              mode: socket.assigns.mode,
              resume: resume?,
-             model:
-               Runtime.normalize_choice(
-                 socket.assigns.provider,
-                 :models,
-                 socket.assigns[:model_choice]
-               ),
+             model: model,
              effort:
                Runtime.normalize_choice(
                  socket.assigns.provider,
@@ -4928,7 +4917,8 @@ defmodule BarkparkWeb.Studio.ChatLive do
       # deadlock the tab (nothing sent → no init → composer never enables).
       socket
       |> subscribe_session(store_id)
-      |> assign(session: session, status: :ready)
+      |> assign(session: session, status: :ready, model_choice: model || "default")
+      |> maybe_line(line)
       # Late-join the slash vocabulary (charter D36a): the initialize ack may
       # have already landed on the Recorder before we subscribed, so read the
       # held list now; the broadcast covers the ack that arrives after.
@@ -4947,7 +4937,7 @@ defmodule BarkparkWeb.Studio.ChatLive do
         # died on a missing binary flips the card to :no_binary, so the next
         # step renders beside the honest system line (charter D2).
         |> maybe_flip_readiness(reason)
-        |> assign(session: nil, status: :offline)
+        |> assign(session: nil, status: ChatModel.refused_status(reason, socket.assigns))
     end
   end
 
@@ -5320,10 +5310,9 @@ defmodule BarkparkWeb.Studio.ChatLive do
       execution_target: "managed",
       execution_host_id: nil,
       provider_session_id: nil,
-      # Sticky model default (charter D36d): a new chat inherits the last
-      # non-default model you picked, via a DEDICATED query (list_sessions omits
-      # model_choice — seeding off it reads nil forever). nil → "default".
-      model_choice: StudioChat.recent_model_choice() || "default",
+      # The model last picked in this tab, else the server's default. Never
+      # another conversation's: that one may be another person's choice.
+      model_choice: ChatModel.start(socket.assigns),
       # Sticky effort default (charter D48), the exact mirror — a dedicated query,
       # never list_sessions (which omits effort_choice). nil → "default".
       effort_choice: StudioChat.recent_effort_choice() || "default",
@@ -6358,6 +6347,9 @@ defmodule BarkparkWeb.Studio.ChatLive do
   # The store refuses U+0000 (NulText, task-820afe5940d0e6e0): say so plainly.
   defp nul_note(socket, what),
     do: append_message(socket, :system, "⚠ #{what} can't contain a NUL character (U+0000).")
+
+  defp maybe_line(socket, nil), do: socket
+  defp maybe_line(socket, line), do: append_message(socket, :system, line)
 
   defp append_message(socket, role, text, opts \\ []) do
     id = socket.assigns.next_id
@@ -7938,15 +7930,6 @@ defmodule BarkparkWeb.Studio.ChatLive do
     end
   end
 
-  # Short names on purpose: a native <select> sizes itself to its LONGEST
-  # option, so a verbose label ("Sonnet — balanced") would push the cockpit
-  # chevron away from the closed text. One word keeps the row tight.
-  defp model_label("haiku"), do: "Haiku"
-  defp model_label("sonnet"), do: "Sonnet"
-  defp model_label("opus"), do: "Opus"
-  defp model_label("fable"), do: "Fable"
-  defp model_label(m), do: m
-
   # The two toggle states carry their product names; the rest keep their raw
   # stories (they still label odd resumed sessions and transcript lines).
   defp mode_label("plan"), do: "Plan"
@@ -8419,6 +8402,8 @@ defmodule BarkparkWeb.Studio.ChatLive do
 
   defp spawn_error_text(:host_admin_required),
     do: BarkparkWeb.HostExecutionGate.host_admin_message()
+
+  defp spawn_error_text(:no_chat_model), do: ChatModel.missing_text()
 
   defp spawn_error_text(:binary_not_found),
     do:

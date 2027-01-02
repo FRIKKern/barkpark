@@ -90,6 +90,7 @@ defmodule BarkparkWeb.ChatController do
     Attachments,
     FleetHub,
     MessagesSince,
+    ModelChoice,
     PlanPapers,
     QuestionAnswer,
     Recorder,
@@ -170,7 +171,11 @@ defmodule BarkparkWeb.ChatController do
              create_scope(conn)
            ) do
         {:ok, _session} ->
-          if attrs.model, do: StudioChat.set_model_choice(id, attrs.model)
+          # The server's default when the body names none, so the client sees it.
+          with {:ok, model} when is_binary(model) <-
+                 ModelChoice.resolve(attrs.provider, attrs.model),
+               do: StudioChat.set_model_choice(id, model)
+
           if attrs.effort, do: StudioChat.set_effort_choice(id, attrs.effort)
 
           conn
@@ -1239,7 +1244,8 @@ defmodule BarkparkWeb.ChatController do
     # inert when a runtime is already live (Recorder.ensure is idempotent).
     resume? = (session.message_count || 0) > 0
 
-    with {:ok, recorder} <-
+    with {:ok, model, _line} <- ModelChoice.settle(session),
+         {:ok, recorder} <-
            Recorder.ensure(%{
              session_id: id,
              provider: session.provider,
@@ -1250,7 +1256,7 @@ defmodule BarkparkWeb.ChatController do
              cwd: session.cwd,
              mode: session.mode || "plan",
              resume: resume?,
-             model: Runtime.normalize_choice(session.provider, :models, session.model_choice),
+             model: model,
              effort: Runtime.normalize_choice(session.provider, :efforts, session.effort_choice),
              # The admin principal (charter D63): the Session mints its loopback
              # bp-mcp credential from this — never exceeding the caller's rights;
@@ -1263,6 +1269,7 @@ defmodule BarkparkWeb.ChatController do
          {:ok, session_pid} when not is_nil(session_pid) <- Recorder.session_pid(recorder) do
       Runtime.send_turn(session.provider, session_pid, content,
         idempotency_key: command_key,
+        model: model,
         api_token_id: token_id(conn.assigns[:api_token])
       )
     else
@@ -1349,7 +1356,7 @@ defmodule BarkparkWeb.ChatController do
          capabilities = Runtime.capabilities(provider),
          {:ok, mode} <-
            opt_capability(params, "mode", capabilities.modes -- ["bypassPermissions"]),
-         {:ok, model} <- opt_capability(params, "model", capabilities.models),
+         {:ok, model} <- opt_model(params["model"], provider),
          {:ok, effort} <- opt_capability(params, "effort", capabilities.efforts) do
       # `plan` is the product default (charter — read-only, no approval UI),
       # pinned explicitly so an allowlist reordering never changes it silently.
@@ -1457,7 +1464,7 @@ defmodule BarkparkWeb.ChatController do
     do: with({:ok, m} <- req_mode(value, provider), do: {:ok, {:mode, m}})
 
   defp patch_op("model_choice", value, provider),
-    do: with({:ok, m} <- req_model(value, provider), do: {:ok, {:model_choice, m}})
+    do: with({:ok, m} <- ModelChoice.accept(provider, value), do: {:ok, {:model_choice, m}})
 
   defp patch_op("effort_choice", value, provider),
     do: with({:ok, e} <- req_effort(value, provider), do: {:ok, {:effort_choice, e}})
@@ -1591,13 +1598,9 @@ defmodule BarkparkWeb.ChatController do
     end
   end
 
-  defp req_model(value, provider) do
-    cond do
-      not is_binary(value) -> {:error, "model must be a string"}
-      value in Runtime.capabilities(provider).models -> {:ok, value}
-      true -> {:error, "invalid model"}
-    end
-  end
+  # A create may leave the model out; one it names is held to the PATCH's rule.
+  defp opt_model(nil, _provider), do: {:ok, nil}
+  defp opt_model(value, provider), do: ModelChoice.accept(provider, value)
 
   defp req_effort(value, provider) do
     cond do

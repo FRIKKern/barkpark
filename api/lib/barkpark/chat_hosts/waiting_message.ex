@@ -200,6 +200,18 @@ defmodule Barkpark.ChatHosts.WaitingMessage do
 
   def words(_lease), do: ""
 
+  @doc "The model a lease's message was sent with, or nil when it names none or has ended."
+  def model(nil), do: nil
+
+  def model(lease_id) do
+    Repo.one(
+      from(l in ExecutionLease,
+        where: l.id == ^lease_id,
+        select: fragment("?->'payload'->>'model'", l.turn_command)
+      )
+    )
+  end
+
   @doc """
   The host's queue, with the messages that a restart took off it put back. The
   bot's tools went with the restart: it answers without them, and the chat says so

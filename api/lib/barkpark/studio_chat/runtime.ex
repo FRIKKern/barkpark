@@ -323,18 +323,22 @@ defmodule Barkpark.StudioChat.Runtime do
   minted here. `opts[:api_token_id]` is recorded on that lease: the token whose
   request started the turn. `opts[:sender]` is who sent it, when that is not a
   token of the chat API: they are asked about again if the message has to wait
-  (`ChatHosts.SenderAccess`). A managed runtime takes no
-  lease and ignores all three.
+  (`ChatHosts.SenderAccess`). `opts[:model]` is the conversation's model now: a
+  host starts its program for every turn, so it need not be the one the handle
+  was opened with. A managed runtime takes no lease and ignores all four.
   """
   def send_turn(provider, runtime_ref, content, opts \\ [])
 
-  def send_turn(_provider, %RemoteRef{} = runtime_ref, content, opts),
-    do:
-      dispatch_remote(runtime_ref, :send_turn, %{content: content},
-        idempotency_key: opts[:idempotency_key],
-        api_token_id: opts[:api_token_id],
-        sender: opts[:sender]
-      )
+  def send_turn(_provider, %RemoteRef{} = runtime_ref, content, opts) do
+    dispatch_remote(
+      %{runtime_ref | model: opts[:model] || runtime_ref.model},
+      :send_turn,
+      %{content: content},
+      idempotency_key: opts[:idempotency_key],
+      api_token_id: opts[:api_token_id],
+      sender: opts[:sender]
+    )
+  end
 
   def send_turn(provider, runtime_ref, content, _opts),
     do: adapter(provider).send_turn(runtime_ref, content)

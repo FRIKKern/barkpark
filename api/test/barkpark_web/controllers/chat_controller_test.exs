@@ -418,14 +418,14 @@ defmodule BarkparkWeb.ChatControllerTest do
         json_conn(a1)
         |> post(
           "/v1/chat/sessions",
-          Jason.encode!(%{mode: "acceptEdits", model: "opus", effort: "high"})
+          Jason.encode!(%{mode: "acceptEdits", model: "fable", effort: "high"})
         )
         |> json_response(201)
 
       assert {:ok, _} = Ecto.UUID.cast(body["id"])
       assert body["cwd"] == ClaudeChat.cwd()
       assert body["mode"] == "acceptEdits"
-      assert body["model_choice"] == "opus"
+      assert body["model_choice"] == "fable"
       assert body["effort_choice"] == "high"
       assert body["messages"] == []
       # The row is really persisted with the derived cwd (not a request value).

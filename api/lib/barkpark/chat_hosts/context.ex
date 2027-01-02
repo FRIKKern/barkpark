@@ -14,7 +14,8 @@ defmodule Barkpark.ChatHosts do
   alias Barkpark.ChatHosts.SenderAccess
   alias Barkpark.ChatHosts.WaitingMessage
   alias Barkpark.Repo
-  alias Barkpark.StudioChat.{BotFolder, ChatNote, Recorder.ClosedChat, TurnAttachments}
+  alias Barkpark.StudioChat.{BotFolder, ChatNote, TurnAttachments}
+  alias Barkpark.StudioChat.Recorder.{AnsweringModel, ClosedChat}
 
   @enrollment_ttl 10 * 60
   @credential_ttl 30 * 24 * 60 * 60
@@ -1879,6 +1880,7 @@ defmodule Barkpark.ChatHosts do
       approval_id: value(event, :approval_id),
       terminal_state: normalize_terminal_state(value(event, :terminal_state)),
       error: value(event, :error),
+      observed_model: AnsweringModel.reported(value(event, :model)),
       native: native
     }
 

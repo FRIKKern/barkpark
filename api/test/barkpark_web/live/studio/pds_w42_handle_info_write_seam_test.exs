@@ -103,7 +103,7 @@ defmodule BarkparkWeb.Studio.PdsW42HandleInfoWriteSeamTest do
     {"(_other, socket)", :no_write}
   ]
 
-  # ChatLive — 47 heads today. Only the store-touching ones are listed; all of
+  # ChatLive — 49 heads today. Only the store-touching ones are listed; all of
   # them write on `socket.assigns.store_session_id`, which is established at
   # mount/handle_params and NEVER taken from the message payload, so none can
   # name another tenant's row the way the by-id `handle_event` clauses could
@@ -143,6 +143,12 @@ defmodule BarkparkWeb.Studio.PdsW42HandleInfoWriteSeamTest do
   # which takes the queued badge off the messages and sets the status, assigns
   # only. `{:chat_note, text}`: `append_message/3`, assigns only; the row is stored
   # by `StudioChat.ChatNote` before the message is broadcast.
+  #
+  # 48 -> 49: `{:chat_model_notice, id, note}` arrived (task-d0fa3f8e9d43fce5 —
+  # which model answers), classified `:no_write`: a `store_session_id` equality
+  # guard around `ChatModel.noticed/2` (assigns only) and `append_message/4` ->
+  # `put_message/2`. The line itself is stored by `ModelChoice` before the
+  # message is broadcast. It is driven by runs in chat_model_explicit_live_test.exs.
   @chat_write_heads [
     # ensure_session → StudioChat.create_session; persist_user_message →
     # persist_store → StudioChat.append_message
@@ -303,9 +309,9 @@ defmodule BarkparkWeb.Studio.PdsW42HandleInfoWriteSeamTest do
     test "every ChatLive handle_info head is enumerated, and the store-touching ones are pinned" do
       heads = handle_info_heads("lib/barkpark_web/live/studio/chat_live.ex")
 
-      # 48 with `{:chat_undelivered, …}`, which only takes a badge off the page
-      # (`ChatQueued.undelivered/3`).
-      assert length(heads) == 48,
+      # 47 -> 48 with `{:chat_undelivered, …}`, which only takes a badge off the
+      # page (`ChatQueued.undelivered/3`); 49 with `{:chat_model_notice, …}`.
+      assert length(heads) == 49,
              "chat_live.ex handle_info head count moved to #{length(heads)}; " <>
                "re-run the write classification over the new head."
 

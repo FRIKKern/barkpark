@@ -20,7 +20,7 @@ defmodule BarkparkWeb.ChatQuestionAnswerStoredTest do
 
   defmodule EchoRuntime do
     @moduledoc false
-    def capabilities, do: %{modes: ["default"], models: ["gpt-5.6"], efforts: ["high"]}
+    def capabilities, do: %{modes: ["default"], models: [], efforts: ["high"]}
     def cwd, do: "/tmp/answer-stored"
     def answer_approval(_ref, _request_id, _decision), do: :ok
   end

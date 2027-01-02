@@ -1085,9 +1085,9 @@ defmodule Barkpark.StudioChat do
   def todo_shaped?(_), do: false
 
   @doc """
-  Persist the user's picked model alias (nil = CLI default). Choice is intent
-  (rides the next spawn as `--model`); the `model` column stays the observed
-  answering model off the result frame.
+  Persist the conversation's model alias (nil = none stored; `ModelChoice` then
+  stores the server's default at the next turn). Choice is intent (rides the next
+  spawn as `--model`); the `model` column stays the observed answering model.
   """
   def set_model_choice(session_id, choice) do
     with %Session{} = session <- get_session(session_id) do
@@ -1097,25 +1097,6 @@ defmodule Barkpark.StudioChat do
     else
       nil -> {:error, :not_found}
     end
-  end
-
-  @doc """
-  The most-recently-active session's non-default `model_choice` (charter D36d) —
-  the seed for a NEW chat's model picker, so "opus" stays sticky across new
-  chats. A DEDICATED query on purpose: `list_sessions` selects sidebar fields and
-  OMITS `model_choice`, so seeding off a listed row reads `nil` forever (the
-  vacuous-green trap). Returns the alias string or `nil` (no session ever picked
-  a non-default model). Ignores archive state — the last intent is the last
-  intent regardless of shelf.
-  """
-  @spec recent_model_choice() :: String.t() | nil
-  def recent_model_choice do
-    Session
-    |> where([s], not is_nil(s.model_choice) and s.model_choice != "default")
-    |> order_by([s], desc: s.last_active_at, desc: s.inserted_at)
-    |> limit(1)
-    |> select([s], s.model_choice)
-    |> Repo.one()
   end
 
   @doc """
@@ -1136,10 +1117,10 @@ defmodule Barkpark.StudioChat do
 
   @doc """
   The most-recently-active session's `effort_choice` — the seed for a NEW chat's
-  effort picker, so "high" stays sticky across new chats. The exact mirror of
-  `recent_model_choice/0`, and a DEDICATED query for the SAME reason: `list_sessions`
-  selects sidebar fields and OMITS `effort_choice`, so seeding off a listed row
-  reads `nil` forever (the vacuous-green trap). Returns the tier string or `nil`.
+  effort picker, so "high" stays sticky across new chats. A DEDICATED query on
+  purpose: `list_sessions` selects sidebar fields and OMITS `effort_choice`, so
+  seeding off a listed row reads `nil` forever (the vacuous-green trap). Returns
+  the tier string or `nil`.
   """
   @spec recent_effort_choice() :: String.t() | nil
   def recent_effort_choice do
