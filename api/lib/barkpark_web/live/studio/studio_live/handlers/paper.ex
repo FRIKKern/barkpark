@@ -772,7 +772,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Paper do
     else
       new =
         Map.put(
-          Blocks.default_block(type, Blocks.new_block_id(params["request_id"])),
+          default_property_block(type, Blocks.new_block_id(params["request_id"])),
           "fieldName",
           fname
         )
@@ -850,7 +850,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Paper do
         case Enum.find(Shared.paper_all_descriptors(socket), fn d -> d.name == fname end) do
           %{type: type, label: label} ->
             new =
-              Blocks.default_block(type, Blocks.new_block_id(params["request_id"]))
+              default_property_block(type, Blocks.new_block_id(params["request_id"]))
               |> Map.put("fieldName", fname)
               |> Map.put("label", label)
 
@@ -870,6 +870,12 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Paper do
   end
 
   def paper_add_property(params, socket), do: failed_reply(socket, params)
+
+  # Bound selects read their choices from the schema. Only free selects start with samples.
+  defp default_property_block("field-select", id),
+    do: Blocks.default_block("field-select", id) |> Map.delete("options")
+
+  defp default_property_block(type, id), do: Blocks.default_block(type, id)
 
   @doc """
   Unbind a property: patch-block clearing fieldName so the block becomes FREE

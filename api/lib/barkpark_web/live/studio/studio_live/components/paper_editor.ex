@@ -32,7 +32,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Components.PaperEditor do
   alias Barkpark.PortableDoc.Render.Components, as: RenderComponents
   alias BarkparkWeb.Components.FieldInputs
   alias BarkparkWeb.Studio.StudioLive.Blocks
-  alias BarkparkWeb.Studio.StudioLive.Components.TechnicalBlockEditor
+  alias BarkparkWeb.Studio.StudioLive.Components.{PropertyControls, TechnicalBlockEditor}
   alias BarkparkWeb.Studio.StudioLive.PaperCanvas
   alias Phoenix.LiveView.JS
 
@@ -1482,7 +1482,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Components.PaperEditor do
           >×</button>
         </div>
         <.paper_block_fields
-          block={with_picker_flags(block, descriptor)}
+          block={PropertyControls.apply_to(block, descriptor)}
           dataset={@dataset}
           api_token_raw={@api_token_raw}
           scope_prefix={@scope_prefix}
@@ -5442,13 +5442,6 @@ defmodule BarkparkWeb.Studio.StudioLive.Components.PaperEditor do
       _ -> nil
     end
   end
-
-  # The schema field's picker controls ride the RENDER copy of a property row's
-  # block under an atom key, never the stored block (task-6f2b84a0e32688ad).
-  defp with_picker_flags(block, %{picker: %{} = flags}) when is_map(block),
-    do: Map.put(block, :__picker, flags)
-
-  defp with_picker_flags(block, _descriptor), do: block
 
   # A callout tone's name in the Studio language; the stored value stays the
   # English word, and English reads it unchanged.
