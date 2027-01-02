@@ -1,15 +1,17 @@
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { runInNewContext } from 'node:vm'
+import ts from 'typescript'
 import { describe, expect, it } from 'vitest'
 import { renderPortableDocument } from '@barkpark/react'
+import { slugOf } from '../templates/_shared/lib/slug'
 
 /**
  * WEBSITE-STARTER PORTABLEDOC ARM (row rpu-backlog-website-starter-migrate).
  *
- * website-starter is the DEFAULT `create-barkpark-app` template. Its three
- * `richText` pages — about, posts/[slug], pricing — were migrated off the
- * legacy Sanity PortableText render path onto the canonical PortableDoc
+ * website-starter is the DEFAULT `create-barkpark-app` template. Its home,
+ * about, posts/[slug] and pricing pages use the canonical PortableDoc
  * renderer (`@barkpark/react`'s `renderPortableDocument`, mounted through the
  * one shared `app/portable-doc-surface.tsx` island, which drives
  * `@barkpark/react/client`'s `hydratePortableDoc`). blog-starter's equivalent
@@ -46,8 +48,9 @@ const GOLDEN = join(
   'paragraph.golden.json',
 )
 
-/** The three migrated `richText` pages, keyed by the field each renders. */
+/** The rich text pages, keyed by the field each renders. */
 const PAGES: { label: string; file: string; field: string }[] = [
+  { label: 'home', file: join('app', 'page.tsx'), field: 'body' },
   { label: 'about', file: join('app', 'about', 'page.tsx'), field: 'body' },
   { label: 'pricing', file: join('app', 'pricing', 'page.tsx'), field: 'body' },
   {
@@ -88,21 +91,97 @@ interface Golden {
 }
 const golden = JSON.parse(readFileSync(GOLDEN, 'utf8')) as Golden
 
-describe('website-starter: the three richText pages render via canonical PortableDoc', () => {
+function transpile(fileName: string): string {
+  return ts.transpileModule(read(join('app', fileName)), {
+    fileName,
+    compilerOptions: {
+      target: ts.ScriptTarget.ES2022,
+      module: ts.ModuleKind.CommonJS,
+      jsx: ts.JsxEmit.React,
+      jsxFactory: 'element',
+    },
+  }).outputText
+}
+
+// Run the shipped page and surface without Next. Preserve divs so even a
+// surface whose renderer emits no text is visible to the assertions.
+async function homeText(home: unknown): Promise<string> {
+  const surface = {}
+  const modules: Record<string, unknown> = {
+    'next/link': { default: 'a' },
+    '../lib/barkpark': {
+      getDoc: (type: string, id: string) =>
+        Promise.resolve(type === 'page' && id === 'home' ? home : null),
+      getDocs: () => Promise.resolve([{ _id: 'post-1', title: 'First post' }]),
+    },
+    '../lib/slug': { slugOf },
+    '@barkpark/react/paper-surface.css': {},
+    './portable-doc-surface': surface,
+    react: { useRef: () => ({ current: null }), useEffect: () => {} },
+    '@barkpark/react': { renderPortableDocument },
+    '@barkpark/react/client': {},
+  }
+  const context = {
+    require: (id: string) => modules[id],
+    element: (
+      tag: string | ((props: unknown) => unknown),
+      props: { dangerouslySetInnerHTML?: { __html: string } } | null,
+      ...children: unknown[]
+    ) => {
+      if (typeof tag === 'function') return tag(props)
+      const content = props?.dangerouslySetInnerHTML?.__html ?? children.flat().join('')
+      return tag === 'div' ? `<div>${content}</div>` : content
+    },
+  }
+  runInNewContext(transpile('portable-doc-surface.tsx'), { ...context, exports: surface })
+  const page = {} as { default: () => Promise<string> }
+  runInNewContext(transpile('page.tsx'), { ...context, exports: page })
+  return page.default()
+}
+
+describe('website-starter: richText pages render via canonical PortableDoc', () => {
+  it.each(['page.tsx', 'portable-doc-surface.tsx'])('ships the same %s in Cloud', (file) => {
+    const cloud = join(HERE, '../../../../cloud/priv/templates/website-starter/app', file)
+    expect(readFileSync(cloud, 'utf8')).toBe(read(join('app', file)))
+  })
+
+  it.each([
+    { label: 'direct', body: [golden.input] },
+    { label: 'wrapped', body: { blocks: [golden.input] } },
+    { label: 'Studio', body: { blocks: [golden.input], html: '<p>Stored HTML</p>' } },
+  ])('shows $label blocks between the introduction and the latest posts', async ({ body }) => {
+    const text = await homeText({ title: 'News', subtitle: 'Today', body })
+    expect(text).toBe(`<div>NewsToday<div>${golden.expectedHtml}</div>Latest postsFirst post</div>`)
+  })
+
+  it.each([
+    { label: 'missing', body: undefined },
+    { label: 'null', body: null },
+    { label: 'empty list', body: [] },
+    { label: 'empty Studio body', body: { blocks: [], html: '<p>Stored HTML</p>' } },
+    { label: 'blank paragraph', body: [{ type: 'paragraph', content: [] }] },
+    { label: 'Classic HTML', body: '<p>Classic text</p>' },
+  ])('omits the home body container for $label', async ({ body }) => {
+    const text = await homeText({ title: 'News', subtitle: 'Today', body })
+    expect(text).toBe('<div>NewsTodayLatest postsFirst post</div>')
+  })
+
+  it('keeps the latest posts when the home page is missing', async () => {
+    expect(await homeText(null)).toContain('Latest postsFirst post')
+  })
+
   it.each(PAGES)(
     '$label routes its $field through the shared PortableDocSurface island',
-    ({ file, field }) => {
+    ({ label, file, field }) => {
       const src = read(file)
       const code = stripComments(src)
       // The island, imported from the ONE shared surface (not a per-page fork).
       expect(code).toMatch(
         /import\s*\{\s*PortableDocSurface\s*\}\s*from\s*['"][^'"]*portable-doc-surface['"]/,
       )
-      // It is actually MOUNTED with that page's richText field — present-in-file
-      // is not rendered-on-the-page.
-      expect(code).toMatch(
-        new RegExp(`<PortableDocSurface\\s+blocks=\\{[A-Za-z]+\\.${field}\\}`),
-      )
+      // The home page unwraps the field first. The render cases above check its value.
+      const source = label === 'home' ? 'blocks' : `[A-Za-z]+\\.${field}`
+      expect(code).toMatch(new RegExp(`<PortableDocSurface\\s+blocks=\\{${source}\\}`))
       // The field is typed as the canonical block array, not PortableText spans.
       expect(code).toMatch(new RegExp(`${field}\\?:\\s*Block\\[\\]`))
       expect(code).toMatch(/import\s+type\s*\{\s*Block\s*\}\s*from\s*['"]@barkpark\/react['"]/)

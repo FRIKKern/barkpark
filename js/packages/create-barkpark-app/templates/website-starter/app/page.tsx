@@ -1,11 +1,15 @@
 import Link from 'next/link'
+import type { Block } from '@barkpark/react'
+import '@barkpark/react/paper-surface.css'
 import { POST_ORDER, getDoc, getDocs } from '../lib/barkpark'
 import { slugOf, type SlugValue } from '../lib/slug'
+import { PortableDocSurface } from './portable-doc-surface'
 
 interface Page {
   _id: string
   title: string
   subtitle?: string
+  body?: Block[] | { blocks: Block[]; html?: string } | string | null
 }
 
 interface Post {
@@ -21,6 +25,9 @@ export default async function HomePage() {
     getDoc<Page>('page', 'home'),
     getDocs<Post>('post', { order: POST_ORDER }),
   ])
+  // Use only PortableDoc blocks. The starter has no sanitizer for stored HTML.
+  const body = typeof home?.body === 'string' ? null : home?.body
+  const blocks = Array.isArray(body) ? body : body?.blocks
 
   return (
     <div className="space-y-12">
@@ -34,6 +41,8 @@ export default async function HomePage() {
           </p>
         )}
       </section>
+
+      {Array.isArray(blocks) && blocks.length > 0 ? <PortableDocSurface blocks={blocks} /> : null}
 
       <section className="space-y-4">
         <h2 className="text-2xl font-semibold">Latest posts</h2>
