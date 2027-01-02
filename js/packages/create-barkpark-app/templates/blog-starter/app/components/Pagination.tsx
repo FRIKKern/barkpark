@@ -22,7 +22,10 @@ export function Pagination({ currentPage, totalPages, basePath }: PaginationProp
     n === 1 ? basePath : `${basePath}${basePath.includes('?') ? '&' : '?'}page=${n}`
 
   return (
-    <nav className="flex items-center justify-between text-sm" aria-label="Pagination">
+    <nav
+      className="flex items-center justify-between gap-2 whitespace-nowrap text-sm"
+      aria-label="Pagination"
+    >
       {currentPage > 1 ? (
         <Link href={href(currentPage - 1)} className="underline" aria-label="Previous page">
           ← Newer
@@ -30,7 +33,7 @@ export function Pagination({ currentPage, totalPages, basePath }: PaginationProp
       ) : (
         <span />
       )}
-      <ul className="flex gap-2">
+      <ul className="flex flex-wrap justify-center gap-2">
         {pageNumbers.map((n) => (
           <li key={n}>
             {n === currentPage ? (
