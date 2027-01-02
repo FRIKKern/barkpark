@@ -51,8 +51,7 @@ func runVersion(out *writer, g globals) int {
 func runCapabilities(out *writer, g globals, ctx manifest.Context) int {
 	m, err := loadManifest(g, ctx)
 	if err != nil {
-		out.userErr("%v", err)
-		return exitGeneric
+		return earlyError(out, "failed", exitGeneric, "%v", err)
 	}
 
 	// The machine payload: the brief projection by default, the full manifest

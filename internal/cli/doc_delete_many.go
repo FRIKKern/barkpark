@@ -49,8 +49,7 @@ func splitDocDeleteTail(tail []string) (pos, flags []string) {
 func runDocDeleteMany(out *writer, g globals, ctx manifest.Context, tail []string) int {
 	m, err := loadManifest(g, ctx)
 	if err != nil {
-		out.userErr("%v", err)
-		return exitGeneric
+		return earlyError(out, "failed", exitGeneric, "%v", err)
 	}
 	cmd, ok := m.Tree().Lookup("doc", "delete")
 	if !ok {

@@ -100,8 +100,7 @@ func addDocPatchOp(ops map[string]any, flag, key, val string) error {
 func runDocPatchOps(out *writer, g globals, ctx manifest.Context, tail []string) int {
 	m, err := loadManifest(g, ctx)
 	if err != nil {
-		out.userErr("%v", err)
-		return exitGeneric
+		return earlyError(out, "failed", exitGeneric, "%v", err)
 	}
 	patchCmd, ok := m.Tree().Lookup("doc", "patch")
 	mutateCmd, ok2 := m.Tree().Lookup("doc", "mutate")
