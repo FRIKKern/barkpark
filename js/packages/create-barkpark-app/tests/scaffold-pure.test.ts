@@ -15,6 +15,16 @@ describe('toPackageName', () => {
     expect(toPackageName('_private')).toBe('private')
   })
 
+  it('strips mixed leading separators, including those created by slugification', () => {
+    expect(toPackageName('🎨_studio')).toBe('studio')
+    expect(toPackageName('._--._-._a_b.c')).toBe('a_b.c')
+    expect(toPackageName('-._-')).toBe('barkpark-site')
+  })
+
+  it.each(['node_modules', 'favicon.ico'])('checks for %s after truncation', (name) => {
+    expect(toPackageName(name + '.'.repeat(214) + 'x')).toBe(`${name}-app`)
+  })
+
   it('strips mixed prefixes after replacing spaces and punctuation', () => {
     expect(toPackageName(' _site')).toBe('site')
     expect(toPackageName('!.-_ My_App.v2')).toBe('my_app.v2')
