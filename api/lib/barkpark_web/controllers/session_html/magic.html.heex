@@ -1,0 +1,17 @@
+<div class="bp-auth">
+  <.auth_styles />
+  <div class="bp-auth-card">
+    <.auth_brand />
+
+    <h1 class="bp-auth-title"><%= gettext("Sign in") %></h1>
+    <p class="bp-auth-sub"><%= gettext("Click below to sign in. The link works once.") %></p>
+
+    <.form :let={_f} for={%{}} as={:magic} action={~p"/auth/magic/#{@token}"} method="post">
+      <button type="submit" class="bp-auth-btn"><%= gettext("Sign in") %></button>
+    </.form>
+
+    <p class="bp-auth-foot">
+      <a href={~p"/login"}><%= gettext("Back to sign in") %></a>
+    </p>
+  </div>
+</div>

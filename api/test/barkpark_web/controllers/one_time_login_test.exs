@@ -63,11 +63,11 @@ defmodule BarkparkWeb.OneTimeLoginTest do
     test "signs its account in once; the second use gets the refusal", ctx do
       token = mint_token!(ctx)
 
-      first = get(scoped_conn(), "/auth/magic/#{token}")
+      first = post(scoped_conn(), "/auth/magic/#{token}")
       assert redirected_to(first) == "/studio"
       assert is_binary(get_session(first, "user_session"))
 
-      second = get(scoped_conn(), "/auth/magic/#{token}")
+      second = post(scoped_conn(), "/auth/magic/#{token}")
       assert redirected_to(second) == "/login/magic"
       assert flash_error(second) =~ @refusal
       refute get_session(second, "user_session")
@@ -84,8 +84,8 @@ defmodule BarkparkWeb.OneTimeLoginTest do
       assert used.resp_body == never.resp_body
       assert Jason.decode!(used.resp_body)["error"]["code"] == "invalid_token"
 
-      used_page = get(scoped_conn(), "/auth/magic/#{token}")
-      never_page = get(scoped_conn(), "/auth/magic/never-minted")
+      used_page = post(scoped_conn(), "/auth/magic/#{token}")
+      never_page = post(scoped_conn(), "/auth/magic/never-minted")
       assert redirected_to(used_page) == redirected_to(never_page)
       assert flash_error(used_page) == flash_error(never_page)
     end
@@ -127,8 +127,8 @@ defmodule BarkparkWeb.OneTimeLoginTest do
       {token, log} =
         with_log(fn ->
           token = mint_token!(ctx)
-          get(scoped_conn(), "/auth/magic/#{token}")
-          get(scoped_conn(), "/auth/magic/#{token}")
+          post(scoped_conn(), "/auth/magic/#{token}")
+          post(scoped_conn(), "/auth/magic/#{token}")
           token
         end)
 

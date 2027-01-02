@@ -2,7 +2,7 @@ defmodule Barkpark.AccountsMagicLinkTest do
   use Barkpark.DataCase, async: true
 
   alias Barkpark.Accounts
-  alias Barkpark.Accounts.UserEmailToken
+  alias Barkpark.Accounts.{User, UserEmailToken}
   alias Barkpark.Repo
   import Ecto.Query
 
@@ -39,13 +39,37 @@ defmodule Barkpark.AccountsMagicLinkTest do
 
   describe "consume_login_token/1" do
     test "consumes a valid token once and returns the user" do
-      u = user("consume@example.com")
+      u = user("consume@example.com") |> User.confirm_changeset() |> Repo.update!()
       {:ok, plaintext, _} = Accounts.build_login_token("consume@example.com")
 
       assert {:ok, got} = Accounts.consume_login_token(plaintext)
       assert got.id == u.id
       # single-use: the row is gone, a second consume fails indistinguishably
       assert :error = Accounts.consume_login_token(plaintext)
+    end
+
+    test "the first link used on an unconfirmed account confirms and resets it" do
+      u = user("first@example.com")
+      {:ok, plaintext, _} = Accounts.build_login_token("first@example.com")
+
+      assert {:reset, got} = Accounts.consume_login_token(plaintext)
+      assert got.id == u.id
+      assert got.confirmed_at
+      assert got.hashed_password != u.hashed_password
+      assert :error = Accounts.consume_login_token(plaintext)
+    end
+
+    test "a door that answers no to the reset uses the link and leaves the account as it is" do
+      u = user("asked@example.com")
+      {:ok, plaintext, _} = Accounts.build_login_token("asked@example.com")
+
+      assert {:ok, got} = Accounts.consume_login_token(plaintext, &(&1.id != u.id))
+      assert got.id == u.id
+      assert :error = Accounts.consume_login_token(plaintext)
+
+      now = Repo.get!(User, u.id)
+      assert now.confirmed_at == nil
+      assert now.hashed_password == u.hashed_password
     end
 
     test "unknown, malformed, and expired tokens are all :error (no oracle)" do

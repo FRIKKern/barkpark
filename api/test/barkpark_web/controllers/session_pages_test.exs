@@ -31,6 +31,10 @@ defmodule BarkparkWeb.SessionPagesTest do
     user
   end
 
+  # Confirmed: an email link then signs in with no reset and no message.
+  defp confirmed!(email),
+    do: register!(email) |> Accounts.User.confirm_changeset() |> Repo.update!()
+
   # A live api_token whose RAW value a browser would paste into the solo login
   # form. Only the SHA-256 hash is stored; `kind` defaults to "api" so
   # `Barkpark.Auth.verify_token/1` accepts it (SessionController.create/2).
@@ -301,41 +305,44 @@ defmodule BarkparkWeb.SessionPagesTest do
 
   describe "emailed magic link landing" do
     test "a valid token mints a user_session and lands on /studio", %{conn: conn} do
-      register!("magicin@example.com")
+      confirmed!("magicin@example.com")
       token = magic_token("magicin@example.com")
 
-      conn = get(conn, "/auth/magic/#{token}")
+      conn = post(conn, "/auth/magic/#{token}")
       assert redirected_to(conn) == "/studio"
       assert is_binary(get_session(conn, "user_session"))
     end
 
     test "the token is single-use — a second landing fails generically", %{conn: conn} do
-      register!("magiconce@example.com")
+      confirmed!("magiconce@example.com")
       token = magic_token("magiconce@example.com")
 
-      assert redirected_to(get(conn, "/auth/magic/#{token}")) == "/studio"
+      assert redirected_to(post(conn, "/auth/magic/#{token}")) == "/studio"
 
-      conn = get(conn, "/auth/magic/#{token}")
+      conn = post(conn, "/auth/magic/#{token}")
       assert redirected_to(conn) == "/login/magic"
       assert Phoenix.Flash.get(conn.assigns.flash, :error) =~ "invalid or has expired"
     end
 
     test "a TOTP-armed user is routed through the second step, NOT signed in outright",
          %{conn: conn} do
-      user = register!("magicmfa@example.com")
+      user = confirmed!("magicmfa@example.com")
       enroll_totp!(user)
       token = magic_token("magicmfa@example.com")
 
-      conn = get(conn, "/auth/magic/#{token}")
+      conn = post(conn, "/auth/magic/#{token}")
       # The MFA step, not a session — magic-link must not bypass 2FA.
-      assert html_response(conn, 200) =~ "Two-step verification"
+      assert redirected_to(conn) == "/login/mfa"
       refute get_session(conn, "user_session")
       assert get_session(conn, "studio_mfa_user") == user.id
+
+      page = conn |> recycle_scoped() |> get("/login/mfa")
+      assert html_response(page, 200) =~ "Two-step verification"
     end
 
     test "an invalid token redirects to the request page with the generic error",
          %{conn: conn} do
-      conn = get(conn, "/auth/magic/not-a-real-token")
+      conn = post(conn, "/auth/magic/not-a-real-token")
       assert redirected_to(conn) == "/login/magic"
       assert Phoenix.Flash.get(conn.assigns.flash, :error) =~ "invalid or has expired"
     end

@@ -214,6 +214,8 @@ async function main() {
   const browser = await chromium.launch({ channel: "chrome", headless: true });
   const page = await (await browser.newContext({ viewport: { width: Number(arg("width", "1400")), height: 860 } })).newPage();
   await page.goto(`${base}/auth/magic/${pool[0]}`);
+  await page.click('form[action^="/auth/magic/"] button');
+  await page.waitForURL((url) => !url.pathname.startsWith("/auth/magic/"));
   await page.goto(base + desk);
   await page.waitForSelector("#desk-panes a[data-desk-row]", { timeout: 15000 });
   await page.waitForTimeout(1500);

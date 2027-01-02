@@ -230,7 +230,7 @@ defmodule BarkparkWeb.OrgAllowedAuthMethodsTest do
       govern!(user, ["sso"])
 
       {:ok, token, _} = Accounts.build_login_token(email)
-      conn = get(conn, "/auth/magic/" <> token)
+      conn = post(conn, "/auth/magic/" <> token)
 
       assert html_response(conn, 200) =~ "Magic-link sign-in is disabled"
       refute get_session(conn, "user_session")

@@ -108,7 +108,8 @@ defmodule BarkparkWeb.WriteRoutesCensus do
     # Accounts, sessions and credentials.
     {Web.InvitationPageController, [:accept, :decline], :invitation, :invitee, :write},
     {Web.InvitationController, [:accept, :decline], :invitation, :user, :write},
-    {Web.SessionController, ~w(create delete account mfa)a, :browser_session, :browser, :write},
+    {Web.SessionController, ~w(create delete account mfa magic_submit)a, :browser_session,
+     :browser, :write},
     {Web.SessionController, ~w(reset_submit confirm_submit reset_request magic_request)a,
      :account_recovery, :browser, :write},
     {Web.StudioTokenController, [:create], :studio_token, :workspace_admin, :write},

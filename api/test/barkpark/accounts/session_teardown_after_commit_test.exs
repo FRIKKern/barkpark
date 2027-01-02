@@ -159,6 +159,44 @@ defmodule Barkpark.Accounts.SessionTeardownAfterCommitTest do
     end
   end
 
+  describe "Privacy.reclaim_unconfirmed/1" do
+    test "closes what the removed sessions had open, after the caller's commit" do
+      user = user!()
+      {_id, topic} = subscribed_session!(user)
+
+      assert {:ok, false} =
+               Repo.transaction(fn ->
+                 {:ok, _} = Accounts.Privacy.reclaim_unconfirmed(user)
+                 teardown_in_mailbox?(topic)
+               end)
+
+      assert_received %Phoenix.Socket.Broadcast{topic: ^topic, event: "disconnect"}
+    end
+
+    test "closes nothing when the caller rolls back" do
+      user = user!()
+      {id, topic} = subscribed_session!(user)
+
+      assert {:error, :abandoned} =
+               Repo.transaction(fn ->
+                 {:ok, _} = Accounts.Privacy.reclaim_unconfirmed(user)
+                 Repo.rollback(:abandoned)
+               end)
+
+      refute_received %Phoenix.Socket.Broadcast{topic: ^topic}
+      assert Repo.get(UserSession, id)
+    end
+
+    test "closes nothing for a confirmed account" do
+      user = Accounts.confirm_provisioned_user(user!())
+      {id, topic} = subscribed_session!(user)
+
+      assert {:ok, ^user} = Accounts.Privacy.reclaim_unconfirmed(user)
+      refute_received %Phoenix.Socket.Broadcast{topic: ^topic}
+      assert Repo.get(UserSession, id)
+    end
+  end
+
   describe "outside a transaction" do
     test "the teardown still arrives at once" do
       user = user!()

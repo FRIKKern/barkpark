@@ -63,6 +63,21 @@ defmodule BarkparkWeb.LinkTokensKeptOutOfLogTest do
     refute log =~ raw
   end
 
+  test "a sign-in link's token never reaches the log, shown or used", %{user: user} do
+    {:ok, raw} = Accounts.build_email_token(user, "login")
+
+    log =
+      capture_log(fn ->
+        get(scoped_conn(), "/login/magic")
+        assert get(scoped_conn(), "/auth/magic/#{raw}").status == 200
+        assert redirected_to(post(scoped_conn(), "/auth/magic/#{raw}")) == "/login/account-reset"
+        assert redirected_to(post(scoped_conn(), "/auth/magic/#{raw}")) == "/login/magic"
+      end)
+
+    assert log =~ "GET /login/magic"
+    refute log =~ raw
+  end
+
   describe "the browser rate-limit shadow line" do
     setup :reset_rate_limiter!
 

@@ -83,7 +83,8 @@ defmodule BarkparkWeb.AuthMagicLinkTest do
     import Barkpark.TotpTestHelper
 
     setup do
-      u = user("totp-magic@example.com")
+      # Confirmed: the first link on an unconfirmed account clears its factors.
+      u = user("totp-magic@example.com") |> Accounts.User.confirm_changeset() |> Repo.update!()
       secret = NimbleTOTP.secret()
       {:ok, u, _codes} = Accounts.enable_totp(u, secret, totp_code_stable!(secret))
       %{user: u, secret: secret}
