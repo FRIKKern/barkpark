@@ -13,9 +13,7 @@ import (
 // was untouched. The stamp looked like it landed: a rev came back, the exit was
 // 0, and the evidence sat where no reader looks.
 //
-// The write seam is `--set`. The merge is SHALLOW at every write path
-// (Barkpark.Content.Mutations.apply_one/3), so a BRACKET is no more an index
-// into a stored list than a dot is a path. Before the fix:
+// Older servers used a shallow merge. Before the CLI guard:
 //
 //	--set 'acceptance_criteria[5]:={…}'       → accepted, literal key stored
 //	--set 'acceptance_criteria[5].evidence=…' → refused, but the refusal's own
@@ -47,7 +45,7 @@ func TestSetBracketIndexedKeyIsRefused(t *testing.T) {
 		t.Helper()
 		body, _, _, err := buildBody(patch, map[string][]string{"set": {kv}}, args)
 		if err == nil {
-			t.Fatalf("--set %q lands a literal bracket key; it must be refused. body = %s", kv, body)
+			t.Fatalf("--set %q must be refused. body = %s", kv, body)
 		}
 		if body != nil {
 			t.Fatalf("--set %q was refused but still produced a body: %s", kv, body)
@@ -129,26 +127,73 @@ func TestSetBracketIndexedKeyIsRefused(t *testing.T) {
 		}
 	})
 
-	t.Run("naming a bracketed key to DELETE it is still allowed", func(t *testing.T) {
-		// Residue an older client stored can only be removed by naming it, so
-		// `key:=null` on a patch stays upstream of the guard — the same
-		// exception the dotted refusal makes.
-		body, _, _, err := buildBody(patch, map[string][]string{
-			"set": {"acceptance_criteria[5].evidence:=null", "acceptance_criteria[5].met:=null"},
-		}, args)
-		if err != nil {
-			t.Fatalf("removing residue must not be refused: %v", err)
-		}
-		unset, _ := decodeOnePatch(t, body)["unset"].([]any)
-		if len(unset) != 2 || unset[0] != "acceptance_criteria[5].evidence" {
-			t.Fatalf("unset = %#v, want both residue keys named for deletion", unset)
+	t.Run("cleanup must not delete fields on the criterion", func(t *testing.T) {
+		for _, key := range []string{"acceptance_criteria[5].evidence", "acceptance_criteria[5].met", "cards[0]", "cards[-1]", "cards[0:2]"} {
+			msg := refusalFor(t, key+":=null")
+			if !strings.Contains(msg, key) || !strings.Contains(msg, "path") || !strings.Contains(msg, "literal") {
+				t.Fatalf("want the risk of deleting %q explained, got %q", key, msg)
+			}
 		}
 	})
 }
 
+// The old shallow store cannot reproduce path deletion. Apply just the
+// two PatchPath unsets in this fixture to the patches the CLI actually sends.
+func TestDocPatchLiteralCleanup(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		flags []string
+	}{
+		{"list hint", []string{"--set", "cards[0].caption=Maple"}},
+		{"object hint", []string{"--set", "seo.caption=Maple"}},
+		{"list cleanup", []string{"--set", "cards[0].caption:=null"}},
+		{"object cleanup", []string{"--set", "seo.caption:=null"}},
+		{"mixed patch", []string{"--unset", "old", "--set", "cards[0].caption:= null "}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			card := map[string]any{"caption": "Oak"}
+			seo := map[string]any{"caption": "Elm"}
+			doc := map[string]any{
+				"cards": []any{card}, "cards[0].caption": "legacy",
+				"seo": seo, "seo.caption": "legacy",
+			}
+			code, out, _, patches := runDocPatch(t, globals{}, append([]string{"post", "p1"}, tc.flags...)...)
+			for _, patch := range patches {
+				unset, _ := patch["unset"].([]any)
+				for _, key := range unset {
+					switch key {
+					case "cards[0].caption":
+						delete(card, "caption")
+					case "seo.caption":
+						delete(seo, "caption")
+					}
+				}
+			}
+			if card["caption"] != "Oak" || seo["caption"] != "Elm" {
+				t.Errorf("cleanup deleted real text and left the literal fields: %#v", doc)
+			}
+			if code != exitUsage || len(patches) != 0 {
+				t.Fatalf("want usage error and no patch, got exit %d and %#v", code, patches)
+			}
+			// The mixed command also prints generic help listing available flags.
+			msg, _, _ := strings.Cut(out, "\n")
+			if strings.Contains(out, ":=null") || strings.Contains(msg, "--unset") || strings.Contains(msg, "--file") {
+				t.Errorf("unsafe cleanup advice: %s", out)
+			}
+			if strings.Contains(tc.flags[len(tc.flags)-1], "null") {
+				for _, want := range []string{"path", "literal", "omit"} {
+					if !strings.Contains(strings.ToLower(out), want) {
+						t.Errorf("expected %q in refusal: %s", want, out)
+					}
+				}
+			}
+		})
+	}
+}
+
 // TestPatchBracketIndexedCriterionReproduction is the transport-level
 // reproduction: patch a bracket-indexed criterion key, publish, and read the
-// row back from a store that merges the way the real one does. It asserts the
+// row back from a store that models the old shallow merge. It asserts the
 // canonical array is what changed — so a refactor cannot restore the
 // success-shaped no-op.
 func TestPatchBracketIndexedCriterionReproduction(t *testing.T) {

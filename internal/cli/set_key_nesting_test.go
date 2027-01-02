@@ -18,12 +18,8 @@ import (
 // said the write landed: the rev moved, the publish succeeded, updated_at
 // advanced. Only a field-by-field read-back showed the patch went nowhere.
 //
-// `--set` fields are merged INTO the document's content by a SHALLOW
-// Map.merge (Barkpark.Content.Mutations.apply_one/3), so a dot is never a
-// path — at any write verb. The fix refuses the dotted key client-side with
-// the same hint the `--set 'content:={…}'` spelling gets, and routes
-// `--set key:=null` on a patch into the mutate op's `unset` list so a junk key
-// is removable by the person who made it.
+// The CLI refuses dotted keys. Current servers interpret them as paths
+// in both set and unset, so a patch cannot remove that old literal field.
 // ---------------------------------------------------------------------------
 
 func nestingDocPatch() manifest.Command {
@@ -123,37 +119,47 @@ func TestSetDottedKeyIsRefusedWithTheNestingHint(t *testing.T) {
 	})
 }
 
-// TestSetNullUnsetsOnPatch is criterion 1: `--set key:=null` on a patch DELETES
-// the key through the mutate op's `unset` list instead of storing a present key
-// holding null — and it may name a DOTTED key, because a junk key already
-// stored under a dotted name can only be removed by naming it.
+// TestSetNullUnsetsOnPatch checks that only plain names reach unset.
 //
 // MUTATION PROOF: make setSupportsUnset return false and the two patch arms red
 // ("unset" absent, a null stored in `set` instead).
 func TestSetNullUnsetsOnPatch(t *testing.T) {
 	args := map[string]string{"type": "task", "id": "task-4a969b6e57d82390"}
 
+	t.Run("a dotted unset refuses the whole patch", func(t *testing.T) {
+		for _, sets := range [][]string{
+			{"content.description:=null", "content.acceptance_criteria:=null"},
+			{"description=NEW", "content.description:=null"},
+			{"old:=null", "content.acceptance_criteria:=null"},
+		} {
+			body, _, _, err := buildBody(nestingDocPatch(), map[string][]string{"set": sets}, args)
+			if err == nil || body != nil || !strings.Contains(err.Error(), "path") {
+				t.Fatalf("%q must refuse the path without a body, got %s, %v", sets, body, err)
+			}
+		}
+	})
+
 	t.Run("null routes to unset, not into set", func(t *testing.T) {
 		body, _, _, err := buildBody(nestingDocPatch(), map[string][]string{
-			"set": {"content.description:=null", "content.acceptance_criteria:=null"},
+			"set": {"old_description:=null", "old_criteria:=null"},
 		}, args)
 		if err != nil {
 			t.Fatalf("removing a junk key must not be refused: %v", err)
 		}
 		patch := decodeOnePatch(t, body)
 		unset, _ := patch["unset"].([]any)
-		if len(unset) != 2 || unset[0] != "content.description" || unset[1] != "content.acceptance_criteria" {
+		if len(unset) != 2 || unset[0] != "old_description" || unset[1] != "old_criteria" {
 			t.Fatalf("unset = %#v, want both junk keys named for deletion", patch["unset"])
 		}
 		set, _ := patch["set"].(map[string]any)
-		if _, present := set["content.description"]; present {
+		if len(set) != 0 {
 			t.Fatalf("a null must not be stored in `set` (that is the key-holding-null bug): %#v", set)
 		}
 	})
 
 	t.Run("a set alongside an unset still rides", func(t *testing.T) {
 		body, _, _, err := buildBody(nestingDocPatch(), map[string][]string{
-			"set": {"description=NEW", "content.description:=null"},
+			"set": {"description=NEW", "old_description:=null"},
 		}, args)
 		if err != nil {
 			t.Fatalf("buildBody: %v", err)
@@ -163,7 +169,7 @@ func TestSetNullUnsetsOnPatch(t *testing.T) {
 		if set["description"] != "NEW" {
 			t.Fatalf("set = %#v, want description=NEW", set)
 		}
-		if unset, _ := patch["unset"].([]any); len(unset) != 1 {
+		if unset, _ := patch["unset"].([]any); len(unset) != 1 || unset[0] != "old_description" {
 			t.Fatalf("unset = %#v, want exactly the junk key", patch["unset"])
 		}
 	})
@@ -205,12 +211,8 @@ func decodeOnePatch(t *testing.T, body []byte) map[string]any {
 	return patch
 }
 
-// mutateStore is a stand-in for /v1/data/mutate that applies the SAME rules
-// Barkpark.Content.Mutations.apply_one/3 applies: `set` is merged into content
-// with a shallow Map.merge (a dotted key therefore lands literally, exactly as
-// it did in production), `unset` keys are dropped, and `publish` promotes the
-// draft. Its whole job is to make the reproduction reproduce: if the CLI ships
-// a dotted key, this store keeps it and `description` never changes.
+// mutateStore models the old shallow merge for the original reproductions.
+// It does not interpret patch paths as the current server does.
 type mutateStore struct {
 	draft     map[string]any
 	published map[string]any
@@ -268,7 +270,7 @@ func (s *mutateStore) serve(t *testing.T) *httptest.Server {
 
 // TestPatchDottedKeyReproduction drives criterion 3: the EXACT reproduction
 // from the row — patch a dotted key, publish, read the field back — against a
-// server that merges the way the real one does. It asserts the field ACTUALLY
+// server that models the old shallow merge. It asserts the field ACTUALLY
 // CHANGED, so a future refactor cannot restore the silent no-op: on unpatched
 // main the dotted patch is accepted, the store keeps a literal
 // "content.description", `description` is untouched, and this test reds.

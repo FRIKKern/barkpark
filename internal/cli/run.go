@@ -2560,19 +2560,14 @@ func assembleBody(cmd manifest.Command, flags map[string][]string, args map[stri
 				if err := json.Unmarshal([]byte(kv[eq+2:]), &typed); err != nil {
 					return nil, nil, "", fmt.Errorf("invalid --set %q: %q is not valid JSON (key:=value sends raw JSON; use key=value for strings)", kv, kv[eq+2:])
 				}
-				// `--set key:=null` on a patch DELETES the key. Storing a
-				// literal null instead left junk keys unremovable through the
-				// CLI: the patch op merges `set` into content, so a null value
-				// is a present key holding null and there is no other delete
-				// verb. The mutate patch op's own `unset` list is the delete
-				// (Map.drop in Mutations.apply_one/3), so route it there.
-				//
-				// The nesting refusal below is deliberately NOT applied to this
-				// branch: naming a key that already exists literally — such as
-				// the "content.description" a pre-fix dotted patch created — is
-				// the ONLY way its author can remove it. Refusing the dot here
-				// would seal the junk in.
+				// PatchPath.path?/1 treats these names as paths even in unset.
+				// Only plain names can delete a literal top-level field.
 				if typed == nil && setSupportsUnset(cmd) {
+					if strings.ContainsAny(key, ".[") {
+						return nil, nil, "", fmt.Errorf("cannot delete the literal field %q with --set. "+
+							"The server reads this name as a path and could delete nested data instead. "+
+							"Omit this --set and ask an administrator to review the old field.", key)
+					}
 					unsetKeys = append(unsetKeys, key)
 					continue
 				}
@@ -2676,8 +2671,7 @@ func assembleBody(cmd manifest.Command, flags map[string][]string, args map[stri
 // spelling.
 func setNestingError(kv, key, example string) error {
 	return fmt.Errorf("invalid --set %q: --set fields are merged INTO the document's content, "+
-		"so %q does not nest — it lands a literal key. Set the inner field directly, "+
-		"e.g. --set '%s' (use --file to send a body verbatim if you really meant a literal key)",
+		"so use a top-level field name in place of %q, e.g. --set '%s'",
 		kv, key, example)
 }
 
@@ -2702,9 +2696,7 @@ func checkSetKeyEmpty(kv, key string) error {
 // task ve-bl-stamp-flatkey-bug: a row once carried two top-level content keys
 // literally named `acceptance_criteria[5].evidence` and
 // `acceptance_criteria[5].met` while the real acceptance_criteria array was
-// untouched. The merge at every write path is SHALLOW
-// (Barkpark.Content.Mutations.apply_one/3), so a bracket is never an index into
-// a stored list any more than a dot is a path: `--set
+// untouched. With the old shallow merge, `--set
 // 'acceptance_criteria[5]:={…}'` stored the bracketed STRING as a key, returned
 // a rev and exited 0. The evidence landed where no reader looks and the
 // criterion stayed unmet — a success-shaped write with the canonical array
@@ -2715,10 +2707,6 @@ func checkSetKeyEmpty(kv, key string) error {
 // and advised `--set 'acceptance_criteria[5]:={…}'` — the one spelling that
 // lands the residue. So this check runs FIRST, and a bracketed key never
 // reaches that hint.
-//
-// The `key:=null` unset branch is deliberately upstream of this call: naming a
-// bracketed key literally is the only way its author can delete residue an
-// older CLI stored, exactly as for a dotted one.
 func checkSetKeyIndexing(kv, key string) error {
 	open := strings.IndexByte(key, '[')
 	if open < 0 && !strings.ContainsRune(key, ']') {
@@ -2733,22 +2721,16 @@ func checkSetKeyIndexing(kv, key string) error {
 		hint = "stamp the criterion through its own verb — `bp task stamp <id> <worker> <epoch> " +
 			"--criterion N --criterion-text-file crit.txt --met --evidence '…'` — which updates the array element"
 	}
-	return fmt.Errorf("invalid --set %q: --set fields are merged INTO the document's content by a SHALLOW merge, "+
-		"so %q is not an index into a stored list — it lands a literal key of that name beside the real %q, "+
-		"and the write still returns a rev. %s (use --file to send a body verbatim, or `--set '%s:=null'` on a patch "+
-		"to DELETE a literal key an older client stored)",
-		kv, key, head, hint, key)
+	return fmt.Errorf("invalid --set %q: --set only supports a SHALLOW merge of top-level fields. "+
+		"To update a list, %s", kv, hint)
 }
 
-// checkSetKeyNesting refuses a --set key containing a dot. The merge is SHALLOW
-// at every write path, so `--set content.description=x` stored a key literally
+// checkSetKeyNesting refuses a --set key containing a dot. With the old
+// shallow merge, `--set content.description=x` stored a key literally
 // named "content.description" beside the real `description` and still returned
 // a rev — every success signal a caller checks (rev, exit 0, a clean publish,
 // a moved updated_at) said the write landed while the field never changed. A
-// dot is never a path here, so the honest answer is a refusal, not a silent
-// literal. The ONE exception lives at the call site: `key:=null` on a patch is
-// a deletion, and a junk key already stored under a dotted name can only be
-// named to remove it.
+// dot now denotes a path on patch. Keep --set limited to top-level fields.
 func checkSetKeyNesting(kv, key string) error {
 	if !strings.Contains(key, ".") {
 		return nil
