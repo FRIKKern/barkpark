@@ -1070,6 +1070,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
   # which the Studio would put in the form (`Discarded`).
   def handle_info({:doc_updated, msg} = message, socket) do
     before = socket.assigns[:editor_doc]
+    socket = SchedulePublish.heard(socket, msg)
 
     if Discarded.frame?(msg, socket.assigns) do
       {:noreply, Discarded.reload(socket)} |> clear_stale_row_tags(before) |> ours()
@@ -1621,10 +1622,14 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
           lost_text={Discarded.lost_text(assigns)}
           cleared={Discarded.cleared?(assigns)}
         />
-        <%!-- A pending scheduled publish, and its Cancel schedule. --%>
+        <%!-- A pending scheduled publish, and its Cancel schedule. With the
+              draft changed since the approval: that it must be approved
+              again, and the way to it. --%>
         <SchedulePublish.pending_line
           :if={!@edit_failed and !gone?(assigns) and SchedulePublish.pending(assigns) != nil}
           row={SchedulePublish.pending(assigns)}
+          standing={SchedulePublish.standing(assigns)}
+          approve?={is_nil(assigns[:desk_viewer]) and SchedulePublish.may_schedule?(assigns)}
           cancel?={is_nil(assigns[:desk_viewer])}
           zone={assigns[:time_zone]}
         />
@@ -1851,6 +1856,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
             id={"#{@view.id}-schedule-dialog"}
             title={@page_title}
             error={@desk_schedule.error}
+            at={SchedulePublish.planned_at(assigns)}
             zone={assigns[:time_zone]}
           />
           <DiscardDialog.dialog

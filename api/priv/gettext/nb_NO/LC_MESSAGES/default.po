@@ -16462,6 +16462,11 @@ msgstr "Planlegg"
 msgid "Publishes %{date} %{time}"
 msgstr "Publiseres %{date} %{time}"
 
+#: lib/barkpark_web/live/studio/desk/schedule_publish.ex:407
+#, elixir-autogen, elixir-format
+msgid "The draft changed and must be approved again to be published."
+msgstr "Utkastet er endret og må godkjennes på nytt for å bli publisert."
+
 #: lib/barkpark_web/live/studio/desk/schedule_publish.ex:254
 #, elixir-autogen, elixir-format
 msgid "Cancel schedule"
