@@ -109,9 +109,9 @@ describe('lintPartCss', () => {
   })
 
   it('checks the resting text field size against the type floor', () => {
-    const css = readFileSync(new URL('../parts/text-field/part.css', import.meta.url), 'utf8')
-    const small = css.replace('--bark-input-text: 0.875rem', '--bark-input-text: 0.7rem')
-    expect(lintPartCss(small).join()).toMatch(/--bark-input-text sets a font size of 0\.7rem.*0\.75rem or more/)
+    const field = (size) => `[data-slot="input"] { --bark-input-text: ${size}; font-size: var(--bark-input-text); }`
+    expect(lintPartCss(field('0.875rem'))).toEqual([])
+    expect(lintPartCss(field('0.7rem')).join()).toMatch(/--bark-input-text sets a font size of 0\.7rem.*0\.75rem or more/)
   })
 
   it('allows the narrow or coarse query only for the input size', () => {
