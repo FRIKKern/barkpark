@@ -32,12 +32,12 @@ No app moves before the step written in [0004](docs/decisions/0004-ready-before-
 The daily news run fills this block from merged work that touches BarkUI. Nothing here is written by hand.
 
 <!-- news:start -->
+**Friday 1 January.** The three standard sheets in BarkUI are 19% smaller to load with gzip, and look the same. It is on main. [The full day](../../../docs/news/2027-01-01.md)
+- **Less to load:** The notes about each part stay in the source, and every style rule is still there. ([#37856](https://github.com/FRIKKern/barkpark/pull/37856))
+
 **Thursday 31 December.** BarkUI has four new parts on main: list row, status badge, message box and empty state, each for the browser and the terminal. In the clean look, a submenu row is drawn as any other menu row, and a disabled toolbar link is grey with forced colours on. [The full day](../../../docs/news/2026-12-31.md)
 - **New parts:** Build lists, short status words, messages and empty pages from ready parts. ([#37826](https://github.com/FRIKKern/barkpark/pull/37826))
 - **The clean look:** Rows under File → Share match other menus, and a disabled link no longer looks like one that works. ([#37819](https://github.com/FRIKKern/barkpark/pull/37819), [#38308](https://github.com/FRIKKern/barkpark/pull/38308))
-
-**Wednesday 30 December.** Nothing in BarkUI itself changed on Wednesday. Two of its tests got more room on a busy machine. [The full day](../../../docs/news/2026-12-30.md)
-- **Tests:** One test is split in four, and another reads its files before the clock starts. ([#38233](https://github.com/FRIKKern/barkpark/pull/38233), [#38245](https://github.com/FRIKKern/barkpark/pull/38245))
 <!-- news:end -->
 
 ## Where things stand
