@@ -76,9 +76,10 @@ describe('createContactRateLimiter (per-instance, in memory)', () => {
 })
 
 describe('the shipped action and page use the guards', () => {
-  it('actions.ts checks caps, honeypot and the limiter BEFORE createDoc', async () => {
+  it('actions.ts checks caps, honeypot and the limiter before writing', async () => {
     const src = await fs.readFile(path.join(SITE, 'app', 'contact', 'actions.ts'), 'utf8')
-    const write = src.indexOf('createDoc({')
+    const write = src.search(/\.create(?:Doc)?\s*\(/)
+    expect(write).toBeGreaterThan(-1)
     for (const needle of ['contactFieldError(', 'isHoneypotFilled(', 'limiter.allow(']) {
       const at = src.indexOf(needle)
       expect(at, `${needle} present`).toBeGreaterThan(-1)
@@ -86,8 +87,8 @@ describe('the shipped action and page use the guards', () => {
     }
   })
 
-  it('page.tsx renders the hidden honeypot input', async () => {
-    const src = await fs.readFile(path.join(SITE, 'app', 'contact', 'page.tsx'), 'utf8')
+  it('contact-form.tsx renders the hidden honeypot input', async () => {
+    const src = await fs.readFile(path.join(SITE, 'app', 'contact', 'contact-form.tsx'), 'utf8')
     expect(src).toContain(`name="${HONEYPOT_FIELD}"`)
     expect(src).toContain('aria-hidden="true"')
     expect(src).toContain('tabIndex={-1}')
