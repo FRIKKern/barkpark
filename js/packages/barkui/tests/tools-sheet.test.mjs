@@ -159,6 +159,62 @@ describe('with no script', () => {
     // and that is not the look at rest
     expect(look.colour(at('<button id="it" data-slot="toggle" aria-pressed="true">I</button>'), '--bark-toggle-edge')).not.toBe(look.colour(at('<button id="it" data-slot="toggle" aria-pressed="false">I</button>'), '--bark-toggle-edge'))
   })
+  // The box and the mark resolved separately, with the colours they inherit from the checkbox.
+  const drawn = (source) => {
+    const pinned = readSheet(pinStates(source))
+    for (const rule of [...pinned.rules]) for (const side of ['before', 'after']) {
+      const end = `::${side}`
+      const selector = splitTop(rule.selector).filter((s) => s.endsWith(end)).map((s) => s.slice(0, -end.length)).join(', ')
+      if (selector) pinned.rules.push({ ...rule, selector, decls: rule.decls.map((d) => ({ ...d, prop: `${side}-${d.prop}` })) })
+    }
+    return cascade(pinned)
+  }
+  for (const [name, source] of Object.entries({ folder, tools: css })) it(name + ': a tick and a dash stand in the middle of their box in both text directions', () => {
+    const { value } = drawn(source)
+    const length = (v) => Function(`return ${v.replace(/calc/g, '').replace(/([\d.]+)rem/g, '($1 * 16)').replace(/px/g, '')}`)()
+    const off = []
+    for (const mark of ['data-checked', 'data-indeterminate', 'aria-invalid="true" aria-checked="mixed"']) for (const dir of ['ltr', 'rtl']) {
+      const el = at(`<ui-checkbox id="it" data-slot="checkbox" role="checkbox" dir="${dir}" ${mark}>Topics</ui-checkbox>`)
+      const box = length(value(el, 'before-width')) + 2 * length(splitTop(value(el, 'before-border'), ' ')[0])
+      const edges = value(el, 'after-border-width')
+      if (!edges) {
+        off.push(`${mark}, ${dir}: no mark`)
+        continue
+      }
+      const [, right = '0', , left = right] = splitTop(edges, ' ')
+      const width = length(value(el, 'after-width')) + length(left) + length(right)
+      // An inset from the start follows the text; translate moves to the right whichever way it runs.
+      const [x] = splitTop(value(el, 'after-translate'), ' ')
+      const shift = x.endsWith('%') ? (parseFloat(x) / 100) * width : length(x)
+      const middle = length(value(el, 'after-inset-inline-start')) + width / 2 + (dir === 'rtl' ? -shift : shift)
+      expect(box).toBe(16)
+      if (middle !== box / 2) off.push(`${mark}, ${dir}: ${middle}px from the start of a ${box}px box`)
+    }
+    expect(off, off.join('; ')).toEqual([])
+  })
+  for (const [name, source] of Object.entries({ folder, tools: css })) it(name + ': a mixed checkbox has the same fill and dash with ARIA alone as with data-indeterminate', () => {
+    const { colour } = drawn(source)
+    let read = 0
+    const states = name === 'folder' ? ['invalid'] : ['', 'disabled', 'invalid']
+    for (const state of states) for (const hand of ['', 'hover', 'hover active', 'focus-visible', 'hover focus-visible']) {
+      for (const mixed of ['aria-checked="mixed"', 'data-indeterminate']) {
+        const more = !state ? '' : mixed === 'data-indeterminate' ? `data-${state}` : `aria-${state}="true"`
+        const el = at(`<ui-checkbox id="it" data-slot="checkbox" role="checkbox" tabindex="0" ${mixed} ${more} data-pin="${hand}">Topics</ui-checkbox>`)
+        const fill = state === 'invalid' ? '--bark-danger-text' : state ? '--ui-primary'
+          : hand.includes('active') ? '--ui-primary-pressed' : hand.includes('hover') ? '--ui-primary-hover' : '--ui-primary'
+        const mark = state === 'invalid' ? '--ui-background' : '--ui-primary-foreground'
+        const props = ['before-background', 'after-content', 'after-width', 'after-height', 'after-border-width', 'after-border-color', 'after-rotate']
+        expect(colour(el, fill)).toBeTruthy()
+        expect(colour(el, mark)).toBeTruthy()
+        expect(props.map((p) => colour(el, p)), el.outerHTML).toEqual([colour(el, fill), '""', '0.5rem', '0', '2px 0 0', colour(el, mark), undefined])
+        expect(colour(el, 'before-border')).toBe(`1px solid ${colour(el, fill)}`)
+        if (hand.includes('focus-visible')) expect(colour(el, 'box-shadow')).toContain(colour(el, '--ui-ring-border'))
+        if (state === 'disabled') expect(colour(el, 'opacity')).toBe('0.5')
+        read++
+      }
+    }
+    expect(read).toBe(name === 'folder' ? 10 : 30)
+  })
   const row = (more) => `<div data-slot="menu-content" data-open><button id="it" data-slot="menu-item" ${more}>Heading</button></div>`
   it('a menu row is lit under the pointer and by the keys, a step a person sees off its list, in every skin and scheme', () => {
     const pinned = cascade(readSheet(pinStates(css)))

@@ -29,7 +29,7 @@ parts/<name>/
   part.css      the look over UI SDK's default: reads --ui-* / --bark-* variables. For placement it also reads
                 UI SDK slot variables with one or more listed values, all pixel lengths or percentages
                 (see "Placement"). It uses the properties in build/vocabulary.mjs and @media for the
-                phone breakpoint and reduced motion only. The check rejects literal colours, color-mix,
+                phone breakpoint, the input size and reduced motion only. The check rejects literal colours, color-mix,
                 skin and scheme rules, focus rules, outlines, escapes and part-specific keyframes
                 (see "part.css is judged as the browser parses it").
   example.html  the part in each state worth seeing, in UI SDK's printed markup (works with no script);
@@ -243,12 +243,13 @@ matches; a rule or a pair nobody judges fails the part by name.
     move the highlight to … while focus stays in …: a screen reader is not told where the keys are").
 - part.css is judged as the browser parses it, not only as text. The text lint refuses any backslash
   (so no escape can spell a name one way for the lint and another for the browser), braces that do not
-  balance, and any at-rule but the three `@media` conditions below. Then the check parses part.css in
+  balance, and any at-rule but the four `@media` conditions below. Then the check parses part.css in
   its own Chromium, wrapped in the `bark-parts` layer exactly as the build places it, and walks the
   rules that come out (`check/cssom.mjs`). It allows one `bark-parts` layer block and nothing beside
   it, and part.css must end where its rules end: a rule placed after it must come back as a rule of its
   own, so no open bracket, parenthesis, string or comment runs on into the next part on the page. Inside it, style rules, their nested declarations, and `@media` whose condition, as the browser
   writes it, is `(max-width: 600px)` (the phone breakpoint: inside it only layout and type may change),
+  `(max-width: 600px), (pointer: coarse)` (only the input size below),
   `(prefers-reduced-motion: reduce)` or `(prefers-reduced-motion: no-preference)`. Inside a
   reduced-motion query only transition, animation and scroll-behavior properties may change. Every
   other rule type (`@keyframes`, `@layer`, `@container`, `@supports`, `@property`, `@font-face`, and
@@ -549,6 +550,7 @@ refused on the sheet as the browser parses it (`check/cssom.mjs`) before any lig
 | Scheme | light, dark | only through those values; `prefers-color-scheme` and a scheme selector are refused | the same |
 | Surface | base, raised, sunken, inverse | those values, and `[data-surface]` selectors | every skin and scheme, at 1440px and at 390px |
 | Width | 1440px, 390px | `@media (max-width: 600px)`, inside which only layout and type may change: no paint, no decoration, no custom property | 390px with every skin, scheme and surface ("phone") |
+| Input size | narrow screen or coarse pointer | `@media (max-width: 600px), (pointer: coarse)` permits only `--bark-input-phone-text: 1rem` and `font-size: var(--bark-input-phone-text)` | 390px in the phone check. The fast test also computes the size with a coarse pointer at 1280px. |
 | Motion | reduced, allowed | `@media (prefers-reduced-motion: …)`, inside which only transition, animation and scroll-behavior may change; animation names from the shared keyframes, which only turn their element | every light reads with motion reduced; the drawn readings run again with motion allowed in one skin, light, on every surface at 1440px and on base at 390px, animations held finished and halfway |
 | State | as `example.html` shows it, and as the real pointer and the press steps make it | selectors on the part's own markup (`[data-disabled]` and the like); `:hover`, `:active`, `:checked` only on the element a rule styles | each pinned row (`data-pin`) and each state shown at rest (the pending row) with every skin, scheme, surface and width. Each real state, on every live control a state rule matches, held to equal that control pinned and read as drawn so in the first skin, light, on base at 1440px, and held to change exactly as a pinned row changes, which carries it to every other view ("every skin"). Each press step's result read as drawn in that same view ("pressed by real keys") |
 | Script | on, off | not at all (`@media (scripting)` is refused) | "printed with no script" reads the page as it opens with no script: base surface, 1440px |

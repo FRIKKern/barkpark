@@ -9,7 +9,7 @@
    mixed, it is filled with --ui-primary, with a tick or a dash in --ui-primary-foreground. Under the pointer the
    empty box's edge darkens and a filled box takes --ui-primary-hover; pressed, the sheet's pressed fills.
    Read-only keeps its mark but is drawn on --ui-muted in --ui-foreground, so it does not look like a box a press
-   changes; disabled is UI SDK's, faded. Invalid takes the text field's danger edge, and checked while invalid is
+   changes; disabled is UI SDK's, faded. Invalid takes the text field's danger edge, and a checked or mixed box with an error is
    filled with that danger colour.
    At phone width the control keeps UI SDK's 44px touch height whatever the pointer.
    The look keys only on what UI SDK writes: data-checked, data-indeterminate, data-readonly, data-disabled and
@@ -67,9 +67,11 @@
     --bark-checkbox-press-edge: var(--ui-primary-pressed);
   }
 
-  /* Checked while invalid: the box takes the error's own colour, with the mark in the ground's, so it still reads as
+  /* Checked or mixed while invalid: the box takes the error's own colour, with the mark in the ground's, so it still reads as
      invalid; the pair is the field error's text on its ground. */
-  &[data-invalid][data-checked] {
+  &[data-invalid][data-checked],
+  &[data-invalid][data-indeterminate],
+  &[aria-invalid="true"][aria-checked="mixed"] {
     --bark-checkbox-fill: var(--bark-danger-text);
     --bark-checkbox-edge: var(--bark-danger-text);
     --bark-checkbox-mark: var(--ui-background);
@@ -81,40 +83,44 @@
     --bark-checkbox-mark: var(--ui-foreground);
   }
 
-  /* The mark, centred on the box: a tick is two edges of a small box turned a quarter, a dash one edge. */
+  /* The mark, centred on the box: a tick is two edges of a small box turned a quarter, a dash one edge. The
+     room it leaves in the 1rem box is halved from the start of the text, so it is in the middle whichever way that runs. */
   &[data-checked]::after,
-  &[data-indeterminate]::after {
+  &[data-indeterminate]::after,
+  &[aria-invalid="true"][aria-checked="mixed"]::after {
     content: "";
     position: absolute;
     inset: auto;
     top: 50%;
-    inset-inline-start: 0.5rem;
     box-sizing: content-box;
     border: 0 solid transparent;
     border-color: var(--bark-checkbox-mark);
   }
 
   &[data-checked]::after {
+    inset-inline-start: calc(0.375rem - 1px);
     width: 0.25rem;
     height: 0.5rem;
     border-width: 0 2px 2px 0;
-    translate: -50% -60%;
+    translate: 0 -60%;
     rotate: 45deg;
   }
 
-  &[data-indeterminate]::after {
+  &[data-indeterminate]::after,
+  &[aria-invalid="true"][aria-checked="mixed"]::after {
+    inset-inline-start: 0.25rem;
     width: 0.5rem;
     height: 0;
     border-width: 2px 0 0;
-    translate: -50% -50%;
+    translate: 0 -50%;
   }
 
-  &:hover:not([data-disabled], [data-readonly], [data-invalid]) {
+  &:hover:not([data-disabled], [data-readonly], [data-invalid], [aria-invalid="true"][aria-checked="mixed"]) {
     --bark-checkbox-fill: var(--bark-checkbox-hover-fill);
     --bark-checkbox-edge: var(--bark-checkbox-hover-edge);
   }
 
-  &:active:not([data-disabled], [data-readonly], [data-invalid]) {
+  &:active:not([data-disabled], [data-readonly], [data-invalid], [aria-invalid="true"][aria-checked="mixed"]) {
     --bark-checkbox-fill: var(--bark-checkbox-press-fill);
     --bark-checkbox-edge: var(--bark-checkbox-press-edge);
   }

@@ -35,6 +35,7 @@ export const STATES = {
   '[data-disabled]': [':disabled', '[aria-disabled="true"]'],
   '[data-pressed]': ['[aria-pressed="true"]'],
   '[data-checked]': ['[aria-checked="true"]'],
+  '[data-indeterminate]': ['[aria-checked="mixed"]:where([data-slot="checkbox"])'],
   '[data-unchecked]': ['[aria-checked="false"]'],
   '[data-selected]': ['[aria-selected="true"]'],
   '[data-open]': ['[aria-expanded="true"]'],

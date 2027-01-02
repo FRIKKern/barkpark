@@ -108,6 +108,19 @@ describe('lintPartCss', () => {
     expect(lintPartCss('a { gap: 1px;').join()).toMatch(/a \{ is never closed/)
   })
 
+  it('checks the resting text field size against the type floor', () => {
+    const field = (size) => `[data-slot="input"] { --bark-input-text: ${size}; font-size: var(--bark-input-text); }`
+    expect(lintPartCss(field('0.875rem'))).toEqual([])
+    expect(lintPartCss(field('0.7rem')).join()).toMatch(/--bark-input-text sets a font size of 0\.7rem.*0\.75rem or more/)
+  })
+
+  it('allows the narrow or coarse query only for the input size', () => {
+    const rule = (decl) => '@media (max-width: 600px), (pointer: coarse) { [data-slot="input"] { ' + decl + ' } }'
+    expect(lintPartCss(rule('--bark-input-phone-text: 1rem; font-size: var(--bark-input-phone-text);'))).toEqual([])
+    for (const bad of ['color: var(--ui-foreground);', 'gap: 1rem;', '--bark-input-phone-text: 0.7rem;', 'font-size: var(--ui-font-size);'])
+      expect(lintPartCss(rule(bad)).join()).toContain('only the input size')
+  })
+
   it('lets only layout and type change at phone width', () => {
     const r = '@media (max-width: 600px) { [data-surface="raised"] #button-secondary { --bark-button-fg: var(--bark-button-bg); } }'
     expect(lintPartCss(r).join()).toMatch(/--bark-button-fg inside @media \(max-width: 600px\): only layout and type/)

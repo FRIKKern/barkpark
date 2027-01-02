@@ -79,3 +79,10 @@
     --bark-corner-edge: var(--bark-input-hover-edge);
   }
 }
+
+@media (max-width: 600px), (pointer: coarse) {
+  [data-slot="input"] {
+    --bark-input-phone-text: 1rem;
+    font-size: var(--bark-input-phone-text);
+  }
+}

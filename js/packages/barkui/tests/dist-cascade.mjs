@@ -9,8 +9,7 @@
 import postcss from 'postcss'
 import { selects, slotsOf } from './select.mjs'
 
-const SCREEN = { 'prefers-color-scheme': 'light', 'forced-colors': 'none', 'prefers-reduced-motion': 'no-preference', 'prefers-contrast': 'no-preference', hover: 'hover', pointer: 'fine' }
-const WIDTH = 1280
+const SCREEN = { width: 1280, 'prefers-color-scheme': 'light', 'forced-colors': 'none', 'prefers-reduced-motion': 'no-preference', 'prefers-contrast': 'no-preference', hover: 'hover', pointer: 'fine' }
 const INHERITED = new Set(['color', 'font-family', 'color-scheme'])
 
 /** Splits on `sep` at the top level only, outside brackets and strings. */
@@ -41,8 +40,7 @@ function mediaMatches(params, screen) {
       const [name, value = ''] = feature.split(':').map((s) => s.trim().toLowerCase())
       if (name === 'min-width' || name === 'max-width') {
         const px = parseFloat(value) * (/r?em$/.test(value) ? 16 : 1)
-        const width = screen.width ?? WIDTH
-        return name === 'min-width' ? width >= px : width <= px
+        return name === 'min-width' ? screen.width >= px : screen.width <= px
       }
       return screen[name] !== undefined && screen[name] === value
     })

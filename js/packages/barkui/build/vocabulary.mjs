@@ -86,8 +86,13 @@ export const KEYFRAMES = ['bark-spin']
 // The one phone breakpoint part.css may use. The phone light renders the part
 // at 390px, inside it, and reads it in full.
 export const PHONE = '(max-width: 600px)'
+// The phone view also covers this query. Only the input size may change in it.
+export const TOUCH = {
+  query: `${PHONE}, (pointer: coarse)`,
+  values: { '--bark-input-phone-text': '1rem', 'font-size': 'var(--bark-input-phone-text)' },
+}
 // The @media conditions part.css may use, as the browser writes them.
-export const MEDIA = [PHONE, '(prefers-reduced-motion: reduce)', '(prefers-reduced-motion: no-preference)']
+export const MEDIA = [PHONE, TOUCH.query, '(prefers-reduced-motion: reduce)', '(prefers-reduced-motion: no-preference)']
 
 // The sheet carries no type tokens yet, so a font size is read from a --bark-*
 // or --ui-* variable, and every value part.css gives that variable must be a

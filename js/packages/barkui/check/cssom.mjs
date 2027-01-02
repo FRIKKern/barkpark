@@ -22,7 +22,7 @@
 // part's section to the rules read here, alone.
 import { inPartsLayer, SELECTOR_RULES } from '../build/css-lint.mjs'
 import { pinStates } from '../build/showroom.mjs'
-import { EXTRA, KEYFRAMES, LEFT_OUT_INITIAL, MEDIA, MOTION_ONLY, PHONE, PHONE_ONLY, VOCABULARY } from '../build/vocabulary.mjs'
+import { EXTRA, KEYFRAMES, LEFT_OUT_INITIAL, MEDIA, MOTION_ONLY, PHONE, PHONE_ONLY, TOUCH, VOCABULARY } from '../build/vocabulary.mjs'
 import { readFileSync } from 'node:fs'
 import { resolve, selectorFindings, splitList, statesOnSubject, strip, unpinned } from './selectors.mjs'
 import { browserReadings, sheetFindings, textArms, textBlocks } from './sheet-text.mjs'
@@ -56,7 +56,7 @@ export async function readPartCss(browser, css) {
   try {
     const page = await context.newPage()
     const { found, selectors, rules, pinnedSelectors } = await page.evaluate(
-      ([texts, sentinel, rulesSrc, vocabulary, motionOnly, extra, leftOut, keyframes, media, phone, phoneOnly, written, readingsSrc, findingsSrc]) => {
+      ([texts, sentinel, rulesSrc, vocabulary, motionOnly, extra, leftOut, keyframes, media, phone, phoneOnly, touch, written, readingsSrc, findingsSrc]) => {
         const found = []
         const selectors = []
         // Every longhand a vocabulary property sets, as this browser expands it.
@@ -95,12 +95,14 @@ export async function readPartCss(browser, css) {
           }
           return null
         }
-        const declarations = (style, { inMotion, inPhone }, where) => {
+        const declarations = (style, { inMotion, inPhone, media: conditions }, where) => {
           const fb = fallback(style.cssText)
           if (fb) found.push(`${where}: ${fb}… gives a variable a fallback; the sheet sets every variable`)
           for (let i = 0; i < style.length; i++) {
             const p = style[i]
             if (style.getPropertyPriority(p) === 'important') found.push(`${where}: ${p} is !important; part.css wins by its layer alone`)
+            if (conditions.includes(touch.query) && touch.values[p] !== style.getPropertyValue(p).trim())
+              found.push(`${where}: ${p} inside @media ${touch.query}: only the input size may change`)
             if (inPhone && !narrow.has(p)) found.push(`${where}: ${p} inside @media ${phone}: only layout and type may change at phone width (no paint, no decoration, no custom property)`)
             const still = inMotion && !motion.has(p)
             if (still) found.push(`${where}: ${p} inside @media (prefers-reduced-motion): only transition, animation and scroll-behavior properties may change there`)
@@ -166,7 +168,7 @@ export async function readPartCss(browser, css) {
         }
         return { found, selectors, rules: pinned ? ruleList(pinned) : null, pinnedSelectors }
       },
-      [{ asWritten: inPartsLayer(`${css}\n${SENTINEL}`), pinned: pinStates(inPartsLayer(`${css}\n${SENTINEL}`)) }, SENTINEL, RULES, [...VOCABULARY], [...MOTION_ONLY], EXTRA, LEFT_OUT_INITIAL, KEYFRAMES, MEDIA, PHONE, [...PHONE_ONLY], arms.written, browserReadings.toString(), sheetFindings.toString()],
+      [{ asWritten: inPartsLayer(`${css}\n${SENTINEL}`), pinned: pinStates(inPartsLayer(`${css}\n${SENTINEL}`)) }, SENTINEL, RULES, [...VOCABULARY], [...MOTION_ONLY], EXTRA, LEFT_OUT_INITIAL, KEYFRAMES, MEDIA, PHONE, [...PHONE_ONLY], TOUCH, arms.written, browserReadings.toString(), sheetFindings.toString()],
     )
     const has = []
     selectors.forEach((s, i) => {
