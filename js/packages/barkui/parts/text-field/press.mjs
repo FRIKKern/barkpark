@@ -15,7 +15,7 @@ export const steps = [
       if (document.activeElement !== t) return `focus is on ${h.describe(document.activeElement)}`
       return t.matches(':focus-visible') || 'not :focus-visible'
     },
-    ax: { '#text-field-title': { role: 'textbox', name: 'Title' }, '#text-field-email': { role: 'textbox', name: 'Email', invalid: true } },
+    ax: { '#text-field-title': { role: 'textbox', name: 'Title' }, '#text-field-email': { role: 'textbox', name: 'Email', description: 'Write the whole address, such as pat@example.com.', invalid: true } },
   },
   {
     name: 'Typing writes the value',

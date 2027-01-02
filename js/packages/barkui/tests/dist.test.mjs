@@ -6,13 +6,14 @@
 // folder alone.
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { JSDOM } from 'jsdom'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { LOAD_ORDER, UI_ICON_ALIASES, buildDist, glyphName } from '../build/dist.mjs'
+import { zipBytes } from '../build/zip.mjs'
 import { discoverParts } from '../build/parts.mjs'
 import { cascade, lightDark, readSheet, splitTop } from './dist-cascade.mjs'
 
@@ -82,6 +83,228 @@ describe('the build', () => {
     expect(() => buildDist({ out: busy, sha: SHA })).toThrow(/no manifest\.json/)
     expect(readFileSync(join(busy, 'notes.txt'), 'utf8')).toBe('keep me')
   })
+})
+
+// Save the complete site, including empty directories and links, without following a link.
+function snapshot(root, below = '', entries = new Map()) {
+  for (const e of readdirSync(join(root, below), { withFileTypes: true })) {
+    const name = join(below, e.name)
+    const path = join(root, name)
+    if (e.isDirectory()) {
+      entries.set(name, 'directory')
+      snapshot(root, name, entries)
+    } else entries.set(name, e.isSymbolicLink() ? 'link: ' + readlinkSync(path) : readFileSync(path))
+  }
+  return entries
+}
+
+describe('replacing a dist', () => {
+  const app = Buffer.from([0, 255, 66])
+  const sha = 'abcdef0123'
+  const archive = `barkui-${pkg.version}-${sha}.zip`
+  const link = (path, target) => {
+    renameSync(path, target)
+    symlinkSync(target, path)
+  }
+
+  const record = (data) => ({ bytes: data.length, sha256: createHash('sha256').update(data).digest('hex') })
+  function save(out, old) {
+    old.files = Object.fromEntries(Object.keys(old.files).sort().map((name) => [name, old.files[name]]))
+    writeFileSync(join(out, 'manifest.json'), JSON.stringify(old, null, 2) + '\n')
+  }
+
+  it.each(['direct rebuild', 'folder-only build', 'deleted folder', 'clean zip'])('keeps both dirty zips across a %s', (step) => {
+    const root = mkdtempSync(join(scratch, 'dirty-'))
+    const dir = join(root, 'parts')
+    mkdirSync(dir)
+    const options = { out: join(root, 'v1'), dir, sha: SHA + '-dirty', zip: true }
+    const firstZip = buildDist(options).zipPath
+    const before = readFileSync(firstZip)
+    const clean = step === 'clean zip' && buildDist({ out: options.out, sha: SHA, zip: true })
+    const part = discoverParts()[0]
+    cpSync(part.dir, join(dir, part.name), { recursive: true })
+    if (step === 'folder-only build') buildDist({ ...options, zip: false })
+    if (step === 'deleted folder') rmSync(options.out, { recursive: true })
+    const rebuilt = buildDist(options)
+    const after = readFileSync(rebuilt.zipPath)
+    expect(new Map(rebuilt.files).get('barkui.css').toString()).toContain(`/* parts/${part.name}/part.css */`)
+    expect(after.equals(before)).toBe(false)
+    expect(after.equals(zipBytes(rebuilt.files))).toBe(true)
+    expect(readFileSync(firstZip).equals(before)).toBe(true)
+    if (clean) expect(readFileSync(clean.zipPath).equals(zipBytes(clean.files))).toBe(true)
+    expect(rebuilt.version).toBe(`${pkg.version}-${SHA}-dirty`)
+    expect(rebuilt.zipPath).toBe(join(root, `barkui-${rebuilt.version}-${record(after).sha256}.zip`))
+    if (step === 'direct rebuild') expect(buildDist(options).zipPath).toBe(rebuilt.zipPath)
+  })
+
+  it('refuses different bytes even when the clean zip matches the former folder', () => {
+    const root = mkdtempSync(join(scratch, 'clean-'))
+    const options = { out: join(root, 'v1'), sha: SHA, zip: true }
+    const { zipPath } = buildDist(options)
+    const before = readFileSync(zipPath)
+    const dir = join(root, 'parts')
+    mkdirSync(dir)
+    expect(() => buildDist({ ...options, dir })).toThrow(/different archive/)
+    expect(readFileSync(zipPath).equals(before)).toBe(true)
+  })
+
+  it.each(['added font', 'removed font', 'renamed font', 'removed licence', 'changed load order'])('rebuilds an intact v1 (%s)', (change) => {
+    const root = mkdtempSync(join(scratch, 'former-'))
+    const out = join(root, 'v1')
+    cpSync(first.out, out, { recursive: true })
+    const old = manifestOf({ out })
+    if (change === 'changed load order') old.load.reverse()
+    else if (change === 'removed licence') {
+      old.files['licences/Former-OFL.txt'] = record(app)
+      writeFileSync(join(out, 'licences/Former-OFL.txt'), app)
+    } else {
+      const current = Object.keys(old.files).find((name) => name.startsWith('fonts/'))
+      const former = 'fonts/Former.woff2'
+      const sheet = join(out, 'fonts.css')
+      let css = readFileSync(sheet, 'utf8')
+      if (change === 'removed font') {
+        css += `\n@font-face { src: url("${former}"); }\n`
+        writeFileSync(join(out, former), app)
+        old.files[former] = record(app)
+      } else {
+        const rename = change === 'renamed font'
+        css = css.replace(`url("${current}")`, rename ? `url("${former}")` : 'local("Former")')
+        if (rename) old.files[former] = old.files[current]
+        renameSync(join(out, current), rename ? join(out, former) : join(root, 'aside'))
+        delete old.files[current]
+      }
+      writeFileSync(sheet, css)
+      old.files['fonts.css'] = record(Buffer.from(css))
+    }
+    save(out, old)
+    buildDist({ out, sha: SHA })
+    expect(filesOf(out)).toEqual(filesOf(first.out))
+    for (const [name, bytes] of first.files) expect(readFileSync(join(out, name)).equals(bytes), name).toBe(true)
+  })
+
+  it('leaves Finder metadata alone in both empty and built folders', () => {
+    const out = mkdtempSync(join(scratch, 'finder-'))
+    writeFileSync(join(out, '.DS_Store'), app)
+    buildDist({ out, sha: SHA })
+    writeFileSync(join(out, 'fonts', '.DS_Store'), app)
+    buildDist({ out, sha })
+    for (const dir of [out, join(out, 'fonts')]) expect(readFileSync(join(dir, '.DS_Store'))).toEqual(app)
+  })
+
+  it.each([
+    ['web manifest', 'manifest.json', ({ manifest }) => writeFileSync(manifest, '{"start_url":"/"}')],
+    ['app manifest with files', 'manifest.json', ({ manifest }) => writeFileSync(manifest, '{"start_url":"/","files":{}}')],
+    ['invalid JSON', 'manifest.json', ({ manifest }) => writeFileSync(manifest, '{')],
+    ['edited manifest', 'manifest.json', ({ manifest }) => writeFileSync(manifest, ' ', { flag: 'a' })],
+    ['extra file with its real hash', 'mine.txt', ({ out }) => {
+      const old = manifestOf({ out })
+      old.files['mine.txt'] = record(app)
+      writeFileSync(join(out, 'mine.txt'), app)
+      save(out, old)
+    }],
+    ['changed former licence', 'Former-OFL.txt', ({ out }) => {
+      const old = manifestOf({ out })
+      old.files['licences/Former-OFL.txt'] = record(app)
+      writeFileSync(join(out, 'licences/Former-OFL.txt'), Buffer.from([0, 255, 67]))
+      save(out, old)
+    }],
+    ...['relative', 'absolute'].map((kind) => [kind + ' outside path', 'index.html', ({ root, out }) => {
+      const old = manifestOf({ out })
+      old.files[kind === 'absolute' ? join(root, 'index.html') : '../index.html'] = record(app)
+      save(out, old)
+    }]),
+    ['hidden file', '.mine', ({ out }) => writeFileSync(join(out, '.mine'), app)],
+    ['linked metadata', '.DS_Store', ({ root, out }) => symlinkSync(join(root, 'index.html'), join(out, '.DS_Store'))],
+    ['empty directory', 'extra', ({ out }) => mkdirSync(join(out, 'marks', 'extra'))],
+    ['nested file', 'mine.txt', ({ out }) => writeFileSync(join(out, 'fonts', 'mine.txt'), app)],
+    ['interrupted build', 'manifest.json', ({ root, manifest }) => renameSync(manifest, join(root, 'partial'))],
+    ['missing file', 'tokens.css', ({ root, file }) => renameSync(file, join(root, 'missing'))],
+    ['same-size edit', 'tokens.css', ({ file }) => {
+      const bytes = readFileSync(file)
+      expect(bytes.length).toBeGreaterThan(0)
+      bytes[0] ^= 1
+      writeFileSync(file, bytes)
+    }],
+    ['hard link', 'tokens.css', ({ root, file }) => linkSync(file, join(root, 'copy'))],
+    ['linked file', 'tokens.css', ({ root, file }) => link(file, join(root, 'sheet'))],
+    ['linked directory', 'marks', ({ root, out }) => link(join(out, 'marks'), join(root, 'original'))],
+    ['linked manifest', 'manifest.json', ({ root, manifest }) => link(manifest, join(root, 'original'))],
+    ['linked output', 'v1', ({ root, out }) => link(out, join(root, 'original'))],
+    ['zip collision', archive, ({ root }) => writeFileSync(join(root, archive), app)],
+    ['app zip containing a different version', archive, ({ root }) => cpSync(first.zipPath, join(root, archive))],
+    ['edited zip', archive, ({ root, out }) => {
+      const { zipPath } = buildDist({ out, sha, zip: true })
+      const bytes = readFileSync(zipPath)
+      bytes[0] ^= 1
+      writeFileSync(join(root, archive), bytes)
+    }],
+    ['linked zip', archive, ({ root }) => symlinkSync(join(root, 'index.html'), join(root, archive))],
+  ])('keeps every byte for %s', (what, blocker, plant) => {
+    const root = mkdtempSync(join(scratch, 'site-'))
+    const out = join(root, 'v1')
+    writeFileSync(join(root, 'index.html'), app)
+    if (what === 'web manifest') {
+      mkdirSync(out)
+      writeFileSync(join(out, 'index.html'), app)
+    } else cpSync(first.out, out, { recursive: true })
+    plant({ root, out, manifest: join(out, 'manifest.json'), file: join(out, 'tokens.css') })
+    const before = snapshot(root)
+    let error
+    try { buildDist({ out, sha, zip: what !== 'web manifest' }) } catch (e) { error = e }
+    const after = snapshot(root)
+    expect(before.size).toBeGreaterThan(1)
+    for (const [name, bytes] of before) {
+      const got = after.get(name)
+      expect(Buffer.isBuffer(bytes) ? Buffer.isBuffer(got) && bytes.equals(got) : bytes === got, name).toBe(true)
+    }
+    expect([...after.keys()].sort()).toEqual([...before.keys()].sort())
+    expect(error?.message).toContain(blocker)
+    expect(error.message).toContain('--out')
+    if (what === 'changed former licence') expect(error.message).toContain('changed')
+  })
+
+  it('accepts an empty folder, an intact v1 before the tools sheet and an identical zip', () => {
+    const root = mkdtempSync(join(scratch, 'older-'))
+    const out = join(root, 'v1')
+    mkdirSync(out)
+    const old = manifestOf(buildDist({ out, sha: SHA }))
+    expect(old.files['barkui-tools.css']).toBeDefined()
+    delete old.files['barkui-tools.css']
+    renameSync(join(out, 'barkui-tools.css'), join(root, 'aside'))
+    writeFileSync(join(out, 'manifest.json'), JSON.stringify(old, null, 2) + '\n')
+    const options = { out, sha, zip: true }
+    const rebuilt = buildDist(options)
+    expect(manifestOf(rebuilt).files['barkui-tools.css']).toBeDefined()
+    expect(manifestOf(rebuilt).version).toBe(`${pkg.version}-${sha}`)
+    const zip = readFileSync(rebuilt.zipPath)
+    expect(readFileSync(buildDist(options).zipPath).equals(zip)).toBe(true)
+    const temp = join(root, '.barkui-interrupted.tmp')
+    linkSync(rebuilt.zipPath, temp)
+    expect(buildDist(options).zipPath).toBe(rebuilt.zipPath)
+    expect(readFileSync(temp).equals(zip)).toBe(true)
+  })
+})
+
+it('every live invalid field in the examples has its name and error once without script', () => {
+  const parts = discoverParts(process.env.BARKUI_SOURCE_PARTS)
+  const doc = new JSDOM(parts.map((part) => part.example).join('\n')).window.document
+  const controls = [...doc.querySelectorAll('[aria-invalid="true"]')].filter((el) => !el.closest('[inert]'))
+  expect(controls.length).toBeGreaterThan(0)
+  for (const el of controls) {
+    const field = el.closest('[data-slot="field"]')
+    expect(field, el.outerHTML).toBeTruthy()
+    const label = field.querySelector('[data-slot="field-label"]')
+    const error = field.querySelector('[data-slot="field-error"]')
+    if (!label && el.matches('[role="checkbox"]')) expect(el.textContent.trim()).not.toBe('')
+    else {
+      expect(label?.id, el.id).toBeTruthy()
+      expect(label.textContent.trim(), el.id).not.toBe('')
+      expect.soft(el.getAttribute('aria-labelledby'), el.id).toBe(label.id)
+    }
+    expect(error?.id, el.id).toBeTruthy()
+    expect(error.textContent.trim(), el.id).not.toBe('')
+    expect.soft(el.getAttribute('aria-describedby'), el.id).toBe(error.id)
+  }
 })
 
 describe('check.py, run from the unzipped release', () => {

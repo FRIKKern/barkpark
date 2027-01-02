@@ -21,6 +21,7 @@ barkui/                   put the whole folder in your app's static files
 
 - **From a release:** download `barkui-<version>.zip` from the `barkui-v<version>` release of FRIKKern/barkpark and unzip it into a folder of its own, such as `static/barkui/`.
 - **From the source:** `pnpm --filter @barkpark/barkui build:dist` writes it to `js/packages/barkui/dist/v1/`; add `--zip` for the zip beside it.
+  With uncommitted changes, `--zip` adds the archive's SHA-256 to its name (`barkui-<package-version>-<commit>-dirty-<sha256>.zip`) and keeps earlier zips beside it.
 
 The version is the package version and the Barkpark commit it was built from, such as `0.0.0-bc1942da70`.
 
