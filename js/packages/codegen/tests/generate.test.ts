@@ -184,8 +184,41 @@ describe('generateTypes — field-type mappings', () => {
     expect(out).toContain('t: Partial<Record<"eng" | "nob", string>>')
   })
 
+  it.each([
+    ['integer', 'number'],
+    ['float', 'number'],
+    ['date', 'string'],
+    ['time', 'string'],
+    ['url', 'string'],
+    ['email', 'string'],
+    ['markdown', 'string'],
+  ])('%s → %s', async (type, expected) => {
+    const out = await genField({ name: 'sample', type, required: true })
+    expect(out).toContain(`sample: ${expected};`)
+  })
+
+  it('geopoint → BarkparkGeopoint with optional type and altitude', async () => {
+    const out = await genField({ name: 'location', type: 'geopoint' })
+    expect(out).toContain('location?: BarkparkGeopoint;')
+    expect(out).toContain(`export interface BarkparkGeopoint {
+  _type?: "geopoint";
+  lat: number;
+  lng: number;
+  alt?: number;
+}`)
+  })
+
+  it('geopoints in an array can carry a row key', async () => {
+    const out = await genField({
+      name: 'route',
+      type: 'arrayOf',
+      of: { name: '_', type: 'geopoint' },
+    })
+    expect(out).toContain('route?: Array<BarkparkGeopoint & { _key?: string }>')
+  })
+
   it('an unrecognized type → unknown (surfaced, never silently dropped)', async () => {
-    expect(await genField({ name: 'x', type: 'geopoint', required: true })).toContain('x: unknown')
+    expect(await genField({ name: 'x', type: 'moonbeam', required: true })).toContain('x: unknown')
   })
 
   it('optionality: required → no `?`; absent/`required?` honored both ways', async () => {
