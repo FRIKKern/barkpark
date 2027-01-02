@@ -89,7 +89,15 @@ defmodule Barkpark.Content.PaperPublishRevisionFenceTest do
     assert {:ok, %{rev: current}} =
              edit_citation(slug, original.content["rev"], "Newer editor author")
 
-    assert {:ok, published} = Content.publish_document(slug, "paper", "production")
+    # It stops first: the published text is newer. Publishing it anyway names that text.
+    assert {:error, {:draft_behind_published, %{fields: ["blocks"], publishedRevision: newer}}} =
+             Content.publish_document(slug, "paper", "production")
+
+    assert Content.get_paper(slug).content["rev"] == current
+
+    assert {:ok, published} =
+             Content.publish_document(slug, "paper", "production", publish_over: newer)
+
     assert published.content["rev"] == current + 1
     assert {:error, :precondition_failed} = edit_citation(slug, current, "Stale after publish")
   end

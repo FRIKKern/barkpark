@@ -45,10 +45,12 @@ defmodule Barkpark.Content.Papers.Proposals do
   (non-document) provenance targets.
   """
 
+  import Ecto.Query, only: [from: 2]
+
   alias Barkpark.Repo
   alias Barkpark.Content
   alias Barkpark.ManagedRuntime.WriteAdmission.Door
-  alias Barkpark.Content.{Document, DraftId, Edges, Encryption, Labels, WriteScope}
+  alias Barkpark.Content.{Document, DraftId, Edges, Encryption, Labels, StaleDraft, WriteScope}
   alias Barkpark.Content.Papers
   alias Barkpark.Content.Papers.{BlockOps, Writers}
   alias Barkpark.Content.CallerContext
@@ -257,6 +259,11 @@ defmodule Barkpark.Content.Papers.Proposals do
         draft
 
       {:error, :not_found} ->
+        # Locked and kept in the history: the text this draft is made from, which its
+        # publish compares with the text published by then.
+        pub = Repo.one(from(d in Document, where: d.id == ^pub.id, lock: "FOR UPDATE")) || pub
+        :ok = StaleDraft.keep_text(pub)
+
         # ── SEAT CLASSIFICATION (task-d507d3d83476b57d, ruling clause (d)) ────
         #
         # A raw `Document.changeset |> Repo.insert` that never passes

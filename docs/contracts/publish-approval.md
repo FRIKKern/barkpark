@@ -17,7 +17,7 @@ The response includes `draftRevision`, `draftHash`, `publishedRevision`, `diffDi
 
 ## Confirm
 
-Only on explicit confirmation, send the displayed review back under the same identity. For the mutate endpoint use the following shape.
+Only on explicit confirmation, send the displayed review back under the same identity. For the mutate endpoint:
 
 ```json
 {"mutations":[{"publish":{"id":"havlys","type":"event","publishApproval":{"review":"<signed review>","confirm":true}}}]}
@@ -25,7 +25,7 @@ Only on explicit confirmation, send the displayed review back under the same ide
 
 For the Sanity document publish action, put `publishApproval` on the action. For the proposal publish endpoint (`ProposalController.publish` under `api/lib/barkpark_web/router/proposals.ex`), send `{"publishApproval":{"review":"<signed review>","confirm":true}}` in the signed-in publisher's request. The proposal ID identifies the applied proposal. Request its review using the document ID.
 
-Missing confirmation returns 428. A mismatched or expired review returns 409. Existing revision preconditions can still return 412. Show a fresh review and wait for a new confirmation. Never refresh the token and retry automatically. Reviews expire after 30 minutes. The publication transaction records the actual published revision, principal, draft and base revisions, diff digest, result hash and any proposal ID in `publish_approvals`.
+Missing confirmation returns 428. A mismatched or expired review returns 409, as does a [stale draft](stale-draft.md). Existing revision preconditions can still return 412. Show a fresh review and ask again. Never refresh the token and retry automatically. Reviews expire after 30 minutes. The publication transaction records the actual published revision, principal, draft and base revisions, diff digest, result hash and any proposal ID in `publish_approvals`.
 
 A retry by the same publisher on an already published proposal returns its original revision. It cannot promote a subsequent edit. Another publisher cannot reuse that receipt.
 

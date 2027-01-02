@@ -267,14 +267,13 @@ defmodule Barkpark.Content.Errors do
                          # envelope carries the allowed list) and
                          # `conflict_retry` (409, the append-only trail's
                          # CAS-on-rev lost a race; the caller retries the
-                         # append, nothing was written). Registered rather than
-                         # folded into the canonical `malformed`/`conflict`
-                         # because each names a distinct, actionable condition
-                         # the neighbours above already set the precedent for.
+                         # append, nothing was written). Each names a distinct
+                         # condition, so none is folded into `malformed`/`conflict`.
                          "missing_slug",
                          "invalid_kind",
                          "conflict_retry",
                          "session_conflict",
+                         "draft_behind_published",
                          # Session-conversations slice: a touch_session_conversation
                          # call with a nil/non-binary/empty conversation id
                          # (`Barkpark.Content.Sessions.touch_conversation/5`).
@@ -1194,6 +1193,7 @@ defmodule Barkpark.Content.Errors do
     do: %{code: "halted", message: halt_message(reason), status: 409}
 
   defp build({:error, {:session_conflict, c}}), do: Barkpark.Content.SessionPublish.error(c)
+  defp build({:error, {:draft_behind_published, b}}), do: Barkpark.Content.StaleDraft.error(b)
 
   # The task dedup gate could not RUN (PDS wave 24). It carries its OWN internal
   # tag rather than reusing `:halted`, and that distinction is load-bearing

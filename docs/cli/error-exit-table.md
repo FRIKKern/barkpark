@@ -98,12 +98,12 @@ direct emitters), and so is the HTTP status.
 | `illegal_transition` | 422 | `5` | A lifecycle stage the task cannot make from its current state (`tasks_controller.ex`). Also arrives BARE-STRING as `{"error":"illegal_transition"}` from the cloud router. | `the transition is impossible from this state`. NOT retryable. |
 | `share_expired` · `unknown_task` | 410/409 | `4` | Media share link expired/gone; or the task row vanished between lookup and close. | `share expired` — gone; no retry brings it back. |
 | `rate_limited` | 429 | `7` | Throttled. | `rate limited; retry after <Retry-After>s`. |
-| `rate_limited` (+`details.retry_after`) | 429 | `7` | Throttled with an explicit hint. | Same; back off on `details.retry_after`. |
-| `internal_error` | 500 | `8` | Server-side failure. | `server error (<request_id>)` — surface it for support. |
+| `rate_limited` (+`details.retry_after`) | 429 | `7` | Throttled, with a hint. | Same; back off on `details.retry_after`. |
+| `internal_error` | 500 | `8` | Server-side failure. | `server error (<request_id>)` — report it. |
 | `label_spine` | 422 | `5` | Publish wall: description/weighted tags break the spine; `details` is `{field, rule, fix, index}`. `bp task create` exits differently (below). | Fix the named field. NOT retryable. |
 | `unknown_tag` | 422 | `5` | Publish wall: a weighted tag is not a published `type:tag` doc; `details` is `{unknown, suggestions}`. `bp task create` exits differently (below). | `bp doc ls tag --all`, use a registered name. NOT retryable. |
 | `duplicate_of` · `duplicate_task` | 409 | `6` | Publish wall: near-duplicates a published doc; `details.duplicate_of` names the incumbent. | Extend it, or declare `content.supersedes`/`distinct_from` with that id. |
-| `tag_registry_unreadable` | *(client-only)* | `2` | `bp task create --publish` could not read the tag registry; `details.unchecked_tags` lists the tags. | Retry when the read works, or file as a draft. Nothing was created. |
+| `tag_registry_unreadable` | *(client-only)* | `2` | `bp task create --publish` could not read the tag registry; `details.unchecked_tags` lists the tags. | Retry later, or file as a draft. Nothing was created. |
 
 ## Other codes, by exit
 
@@ -130,10 +130,11 @@ Codes from the server, also in `codeExit`:
    source_not_found unprocessable unsupported_media_type versions_id_not_supported
    workspace_required workspace_scope_required
 6  already_enrolled ambiguous_dataset blob_path_conflict conflict_retry dataset_twin
-   default_workspace_not_archivable document_referenced export_already_running fixed_document
-   host_limit_reached idempotency_key_in_use import_constraint_violation name_taken
-   publish_approval_required publish_review_stale request_mismatch request_retired
-   schema_has_documents session_conflict workspace_archived workspace_slug_conflict
+   default_workspace_not_archivable document_referenced draft_behind_published
+   export_already_running fixed_document host_limit_reached idempotency_key_in_use
+   import_constraint_violation name_taken publish_approval_required publish_review_stale
+   request_mismatch request_retired schema_has_documents session_conflict workspace_archived
+   workspace_slug_conflict
 7  save_capacity
 8  chat_create_failed deploy_runner_unavailable export_transport_failed import_failed
    import_spill_write_failed insufficient_disk_space replay_unavailable runtime_capacity

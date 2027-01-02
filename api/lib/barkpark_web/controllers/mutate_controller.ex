@@ -21,7 +21,11 @@ defmodule BarkparkWeb.MutateController do
              id,
              type,
              dataset,
-             [review_create: params["create"], source: :api] ++
+             [
+               review_create: params["create"],
+               publish_over: params["overPublished"],
+               source: :api
+             ] ++
                reader_review_gate(conn, type, dataset, opts) ++ opts
            ) do
       conn |> put_resp_header("cache-control", "no-store") |> json(review)

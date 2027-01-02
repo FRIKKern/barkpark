@@ -21,6 +21,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.BulkTally do
   use Gettext, backend: BarkparkWeb.Gettext
 
   alias Barkpark.Content.SessionPublish
+  alias BarkparkWeb.Studio.PublishReview
   alias BarkparkWeb.Studio.StudioLive.Shared
 
   defstruct ok: 0,
@@ -53,6 +54,9 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.BulkTally do
 
   def add(t, {:error, {:session_conflict, conflict}}),
     do: %{t | err: t.err + 1, err_detail: t.err_detail || SessionPublish.text(conflict)}
+
+  def add(t, {:error, {:draft_behind_published, behind}}),
+    do: %{t | err: t.err + 1, err_detail: t.err_detail || PublishReview.behind_text(behind)}
 
   # Nothing to do is not a failure: publishing a document with no draft
   # (already published, no pending changes) or unpublishing one that is not

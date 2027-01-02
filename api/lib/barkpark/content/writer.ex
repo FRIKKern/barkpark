@@ -28,6 +28,7 @@ defmodule Barkpark.Content.Writer do
     SchemaDefinition,
     Sheets,
     SlugInUse,
+    StaleDraft,
     TitleDerivation,
     Today,
     Warnings,
@@ -1662,6 +1663,8 @@ defmodule Barkpark.Content.Writer do
                 # birth is wrapped for the same reason, and a failed
                 # `save_event` now un-births the row instead of stranding it.
                 Broadcast.write_atomically(fn ->
+                  if opts[:forked_from_rev], do: :ok = StaleDraft.keep_text(opts[:forked_from])
+
                   InsertOnly.insert(enc_attrs, type, dataset, opts)
                   |> admit_new_row(opts)
                   |> Broadcast.tap_broadcast(

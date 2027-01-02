@@ -59,12 +59,13 @@ defmodule BarkparkWeb.Studio.PublishReview do
       [name_tag: event == "publish" and type == "tag", comment_state: context[:state]] ++
         Shared.hook_opts(socket)
 
-    with {:ok, reviews} <- collect(ids, type, socket.assigns.dataset, opts, event) do
+    with {:ok, reviews, held} <- collect(ids, type, socket.assigns.dataset, opts, event) do
       review = %{
         nonce: Ecto.UUID.generate(),
         event: event,
         pane: pane,
         reviews: reviews,
+        held: held,
         context: context,
         identity: PostIdentity.of(socket)
       }
@@ -90,6 +91,9 @@ defmodule BarkparkWeb.Studio.PublishReview do
   def refused(socket, {:error, {:session_conflict, conflict}}),
     do: {:noreply, put_flash(socket, :error, Content.SessionPublish.text(conflict))}
 
+  def refused(socket, {:error, {:draft_behind_published, behind}}),
+    do: {:noreply, put_flash(socket, :error, behind_text(behind))}
+
   def refused(socket, {:error, _}) do
     {:noreply,
      put_flash(
@@ -99,14 +103,44 @@ defmodule BarkparkWeb.Studio.PublishReview do
      )}
   end
 
+  # `held`: the documents of a bulk publish that wait for a choice of their own.
   defp collect(ids, type, dataset, opts, event) do
-    Enum.reduce_while(ids, {:ok, []}, fn id, {:ok, acc} ->
-      case PublishApproval.review(id, type, dataset, opts) do
-        {:ok, review} -> {:cont, {:ok, [review | acc]}}
-        {:error, :not_found} when event == "bulk-publish" -> {:cont, {:ok, acc}}
+    bulk? = event == "bulk-publish"
+
+    Enum.reduce_while(ids, {:ok, [], []}, fn id, {:ok, acc, held} ->
+      case review(id, type, dataset, opts, bulk?) do
+        {:ok, review} -> {:cont, {:ok, [review | acc], held}}
+        {:error, :not_found} when bulk? -> {:cont, {:ok, acc, held}}
+        {:error, {:draft_behind_published, b}} when bulk? -> {:cont, {:ok, acc, [b | held]}}
         error -> {:halt, error}
       end
     end)
+  end
+
+  # One document whose published version is newer than its draft: the dialog shows
+  # that version and asks whether to publish the draft over it. The review is good
+  # for that version only.
+  defp review(id, type, dataset, opts, bulk?) do
+    case PublishApproval.review(id, type, dataset, opts) do
+      {:error, {:draft_behind_published, behind}} when not bulk? ->
+        over = Keyword.put(opts, :publish_over, behind.publishedRevision)
+
+        with {:ok, review} <- PublishApproval.review(id, type, dataset, over),
+             do: {:ok, Map.put(review, :behind, behind)}
+
+      answer ->
+        answer
+    end
+  end
+
+  @doc "Why a stale draft was not published (`Content.StaleDraft`), in the page's locale."
+  @spec behind_text(map()) :: String.t()
+  def behind_text(%{id: id, fields: fields}) do
+    gettext(
+      "“%{id}” was not published: the published version was changed after the draft was made (%{fields}). Both texts are kept. Open the document and choose Publish to compare them.",
+      id: id,
+      fields: Enum.join(fields, ", ")
+    )
   end
 
   attr :review, :map, default: nil
@@ -127,6 +161,27 @@ defmodule BarkparkWeb.Studio.PublishReview do
           data-draft-revision={r.draftRevision} data-published-revision={r.publishedRevision}>
           <h3>{r.result.title || r.id}</h3>
           <p>{r.type} · {r.publicId}</p>
+          <div :if={r[:behind]} data-draft-behind role="alert">
+            <p><strong>{gettext("The published version is newer than this draft.")}</strong></p>
+            <p>
+              {gettext(
+                "It was changed after the draft was made (%{fields}), and the draft does not have that change. Nothing has been published, and both texts are kept.",
+                fields: Enum.join(r.behind.fields, ", ")
+              )}
+            </p>
+            <p>
+              {gettext(
+                "To keep the published version, choose Cancel and discard the draft. To replace it with the draft, read both below and confirm at the bottom."
+              )}
+            </p>
+            <h4>{gettext("The published version now")}</h4>
+            <dl data-published-now>
+              <div :for={row <- ReviewChanges.publish_fields(nil, r.before, @schema)} data-field={row.name}>
+                <dt><strong>{row.name}</strong></dt>
+                <dd style="white-space:pre-wrap">{display(row.after)}</dd>
+              </div>
+            </dl>
+          </div>
           <h4>{if r.before, do: gettext("Changes since last publication"), else: gettext("First publication")}</h4>
           <dl :if={r.before} data-publish-diff style="white-space:pre-wrap">
             <div :for={row <- ReviewChanges.publish_fields(r.before, r.result, @schema)} data-field={row.name}>
@@ -144,17 +199,25 @@ defmodule BarkparkWeb.Studio.PublishReview do
             </div>
           </dl>
         </article>
+        <p :for={b <- @review[:held] || []} data-draft-held={b.id} role="alert">{behind_text(b)}</p>
         <p :if={@review.reviews == []}>{gettext("No drafts to publish.")}</p>
         <button class="btn" type="button" phx-target={@target} phx-click="close-publish-review">{gettext("Cancel")}</button>
         <button class="btn primary" id="approve-publication" type="button" phx-target={@target} phx-click={@review.event}
           phx-value-confirm_review={@review.nonce} phx-value-_bp_doc={@review.identity} phx-value-pane={@review.pane}
           phx-value-id={@context[:id]} phx-value-state={@context[:state]} phx-value-scope={@context[:scope]}>
-          {if @context[:at], do: gettext("Approve and schedule for %{time}", time: @context.at), else: gettext("Approve and publish")}
+          {approve_text(@context[:at], Enum.any?(@review.reviews, & &1[:behind]))}
         </button>
       </section>
     </div>
     """
   end
+
+  defp approve_text(nil, false), do: gettext("Approve and publish")
+  defp approve_text(nil, true), do: gettext("Publish the draft anyway")
+  defp approve_text(at, false), do: gettext("Approve and schedule for %{time}", time: at)
+
+  defp approve_text(at, true),
+    do: gettext("Schedule the draft anyway for %{time}", time: at)
 
   defp display({:ok, value}), do: Jason.encode!(value, pretty: true)
 end

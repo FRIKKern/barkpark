@@ -1238,6 +1238,7 @@
                   "deploy_runner_unavailable",
                   "document_referenced",
                   "document_too_large",
+                  "draft_behind_published",
                   "duplicate_of",
                   "duplicate_task",
                   "event_not_found",

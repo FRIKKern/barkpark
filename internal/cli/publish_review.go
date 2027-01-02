@@ -47,14 +47,16 @@ func needsPublishReview(cmd manifest.Command) bool {
 		!commandDeclaresFlag(cmd, "review") && !commandDeclaresFlag(cmd, "confirm-review")
 }
 
-// publishReviewOpts are the two flags. confirm is a path, or "-" for stdin.
+// publishReviewOpts are the three flags. confirm is a path, or "-" for stdin.
+// over is the published revision a stale draft may replace.
 type publishReviewOpts struct {
 	show    bool
 	confirm string
+	over    string
 }
 
-// extractPublishReviewFlags takes --review and --confirm-review out of tail,
-// because the server's command table does not declare them.
+// extractPublishReviewFlags takes the review flags out of tail, because the
+// server's command table does not declare them.
 func extractPublishReviewFlags(tail []string) (publishReviewOpts, []string, error) {
 	var o publishReviewOpts
 	kept := make([]string, 0, len(tail))
@@ -70,6 +72,12 @@ func extractPublishReviewFlags(tail []string) (publishReviewOpts, []string, erro
 				return o, nil, errors.New("--confirm-review needs the file that --review wrote, or - for stdin")
 			}
 			o.confirm, i = v, next
+		case key == "--over-published":
+			v, next, err := flagValue(tail, i, inline, hasInline, key)
+			if err != nil || v == "" {
+				return o, nil, errors.New("--over-published needs the published revision that the refusal names")
+			}
+			o.over, i = v, next
 		default:
 			kept = append(kept, tail[i])
 			i++
@@ -77,6 +85,9 @@ func extractPublishReviewFlags(tail []string) (publishReviewOpts, []string, erro
 	}
 	if o.show && o.confirm != "" {
 		return o, nil, errors.New("use --review to read the change, then --confirm-review to publish it, not both in one call")
+	}
+	if o.over != "" && o.confirm != "" {
+		return o, nil, errors.New("--over-published belongs to the review: the file that --review wrote already has it")
 	}
 	return o, kept, nil
 }
@@ -115,6 +126,16 @@ type publishTarget struct {
 	cmd     manifest.Command
 	typ, id string
 	words   []string // the caller's command, with the scope they named
+	over    string   // the published revision this draft may replace
+}
+
+// replacing is t for a draft that may replace the published revision rev.
+func (t publishTarget) replacing(rev string) publishTarget {
+	if rev != "" {
+		t.over = rev
+		t.words = append(t.words, "--over-published", rev)
+	}
+	return t
 }
 
 func publishTargetOf(g globals, cmd manifest.Command, tail []string) (publishTarget, bool) {
@@ -211,7 +232,11 @@ func publishReviewRequest(req *manifestRequest, t publishTarget) (string, map[st
 			headers[k] = v
 		}
 	}
-	body, err := json.Marshal(map[string]string{"id": t.id, "type": t.typ})
+	ask := map[string]string{"id": t.id, "type": t.typ}
+	if t.over != "" {
+		ask["overPublished"] = t.over
+	}
+	body, err := json.Marshal(ask)
 	return strings.Replace(req.url, from, "/v1/data/publish-review/", 1), headers, body, err
 }
 
@@ -472,6 +497,8 @@ func publishReviewHelpLines(cmd manifest.Command) []string {
 		"  At a terminal, bp shows every difference and asks before it " + verb + "s. In a script:",
 		"  --review                    print the change and stop; -o json has the signed review",
 		"  --confirm-review <file|->   " + verb + " exactly what that review shows",
+		"  --over-published <rev>      the published version is newer than the draft: show it, and",
+		"                              " + verb + " the draft over exactly that version",
 		"  --yes does not confirm a review. A review lasts 30 minutes and stops counting when",
 		"  the draft or the published version changes.",
 	}

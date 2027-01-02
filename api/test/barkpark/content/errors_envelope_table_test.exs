@@ -218,6 +218,17 @@ defmodule Barkpark.Content.ErrorsEnvelopeTableTest do
       {"session_conflict",
        {:error, {:session_conflict, %{id: "s1", draft: "drafts.s1", reason: "text"}}},
        "session_conflict", 409, [:details]},
+      # The published text was changed after the draft was made.
+      {"draft_behind_published",
+       {:error,
+        {:draft_behind_published,
+         %{
+           id: "p1",
+           draft: "drafts.p1",
+           type: "post",
+           fields: ["body"],
+           publishedRevision: "r2"
+         }}}, "draft_behind_published", 409, [:details]},
       # THE OUTAGE — transient, 503, its own retry hint, wearing the public
       # transient-storage code (one code = one status: `halted` stays 409),
       # `reason` discriminating it from a media-volume fault.

@@ -527,6 +527,11 @@ defmodule Barkpark.Content.ScheduledPublishes do
   defp failure_reason(reason) when reason in [:publish_review_stale, :publish_approval_required],
     do: "the review is missing or stale. Review the document and schedule it again."
 
+  defp failure_reason({:draft_behind_published, _}),
+    do:
+      "the published version was changed after the draft was made. Nothing was published, and " <>
+        "both texts are kept. Compare them and publish or discard the draft."
+
   defp failure_reason({:not_found, message}) when is_binary(message), do: message
   defp failure_reason({:rev_mismatch, _}), do: "the draft changed after it was scheduled"
 

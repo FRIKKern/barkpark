@@ -62,7 +62,7 @@ defmodule Barkpark.Content.PublishApproval do
          %{actor_id: actor} when is_binary(actor) and actor != "" <- publisher(opts),
          {:ok, draft, base} <- snapshots(pid, type, dataset, opts),
          true <- is_nil(opts[:review_create]) or is_nil(base),
-         {:ok, result} <- Lifecycle.public_result(draft, base, opts),
+         {:ok, result} <- draft |> Lifecycle.public_result(base, opts) |> shown(draft, base, opts),
          :ok <- visible([draft, base, result], opts) do
       claims = claims(draft, base, result, opts)
 
@@ -85,6 +85,13 @@ defmodule Barkpark.Content.PublishApproval do
       error -> error
     end
   end
+
+  # A stale draft's refusal names fields and a revision, so it is for a caller who
+  # may read both versions.
+  defp shown({:error, {:draft_behind_published, _}} = behind, draft, base, opts),
+    do: with(:ok <- visible([draft, base], opts), do: behind)
+
+  defp shown(result, _draft, _base, _opts), do: result
 
   # Load the draft and the published row ONCE. `:authorize_review` (a read
   # seat's gate) judges these exact rows before any diff is built or token
@@ -201,7 +208,16 @@ defmodule Barkpark.Content.PublishApproval do
       diff_digest: digest({values(base), values(result)}),
       result_hash: digest(values(result))
     }
+    |> over(opts[:publish_over])
   end
+
+  # Set only when the publisher chose to publish over newer text, so every other
+  # review and stored schedule keeps the claims it was signed with.
+  defp over(claims, nil), do: claims
+  defp over(claims, rev), do: Map.put(claims, :over, rev)
+
+  defp with_over(opts, %{over: rev}), do: Keyword.put(opts, :publish_over, rev)
+  defp with_over(opts, _signed), do: Keyword.delete(opts, :publish_over)
 
   defp task_created_at(%{type: "task", content: %{"created_by" => %{"at" => at}}}), do: at
   defp task_created_at(_), do: nil
@@ -270,18 +286,23 @@ defmodule Barkpark.Content.PublishApproval do
   def check(draft, base, opts) do
     case opts[:publish_approval] do
       {:scheduled, fingerprint} when is_binary(fingerprint) ->
-        with {:ok, result} <- Lifecycle.public_result(draft, base, opts),
-             signed = claims(draft, base, result, opts),
-             true <- digest(signed) == fingerprint,
-             :ok <- visible([draft, base, result], opts) do
-          {:ok, Keyword.put(opts, :reviewed, signed)}
-        else
-          _ -> {:error, :publish_review_stale}
+        case scheduled(draft, base, fingerprint, Keyword.delete(opts, :publish_over)) do
+          # The fingerprint does not say whether newer text was chosen away. It
+          # matches only when this published version was.
+          {:error, {:draft_behind_published, %{publishedRevision: rev}}} = behind
+          when is_binary(rev) ->
+            with {:error, _} <-
+                   scheduled(draft, base, fingerprint, Keyword.put(opts, :publish_over, rev)),
+                 do: shown(behind, draft, base, opts)
+
+          answer ->
+            answer
         end
 
       %{"confirm" => true, "review" => token} when is_binary(token) ->
         with {:ok, signed} <-
                Phoenix.Token.verify(BarkparkWeb.Endpoint, @salt, token, max_age: @max_age),
+             opts = with_over(opts, signed),
              {:ok, result} <- Lifecycle.public_result(draft, base, opts),
              true <- signed == claims(draft, base, result, opts),
              :ok <- visible([draft, base, result], opts) do
@@ -293,17 +314,36 @@ defmodule Barkpark.Content.PublishApproval do
       nil when is_nil(base) ->
         if opts[:atomic_create] && inline?(draft, base, opts),
           do: {:ok, Keyword.put(opts, :exclusive_birth, true)},
-          else: require_review(opts)
+          else: require_review(draft, base, opts)
 
       _ ->
-        require_review(opts)
+        require_review(draft, base, opts)
     end
   end
 
-  defp require_review(opts) do
-    if required?(opts),
-      do: {:error, :publish_approval_required},
-      else: {:ok, opts}
+  defp scheduled(draft, base, fingerprint, opts) do
+    with {:ok, result} <- Lifecycle.public_result(draft, base, opts),
+         signed = claims(draft, base, result, opts),
+         true <- digest(signed) == fingerprint,
+         :ok <- visible([draft, base, result], opts) do
+      {:ok, Keyword.put(opts, :reviewed, signed)}
+    else
+      {:error, {:draft_behind_published, _}} = behind -> behind
+      _ -> {:error, :publish_review_stale}
+    end
+  end
+
+  # Newer published text is said first: no review of this draft can be confirmed
+  # before the publisher has chosen.
+  defp require_review(draft, base, opts) do
+    if required?(opts) do
+      case draft |> Lifecycle.public_result(base, opts) |> shown(draft, base, opts) do
+        {:error, {:draft_behind_published, _}} = behind -> behind
+        _ -> {:error, :publish_approval_required}
+      end
+    else
+      {:ok, opts}
+    end
   end
 
   defp inline?(draft, nil, opts), do: opts[:batch_create] == {draft.id, draft.rev}
