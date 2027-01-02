@@ -4,10 +4,11 @@ package cli
 // file to a folder under its file name. --collection <id> adds every asset of
 // a media collection; --transform 'w=800&fm=webp' saves that rendition (the
 // docs/media/IMAGE-TRANSFORMS.md parameters, passed through). Each file is read
-// with fetchOneBlob, as `bp export --media` reads it, into <name>.partial and
-// renamed once whole, so a failed read never leaves bytes under the final name.
+// as for `bp export --media`, into its own hidden file. Only a complete
+// download can replace an existing file, and only with --force.
 
 import (
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,16 +16,20 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/FRIKKern/barkpark/internal/manifest"
+	"golang.org/x/text/cases"
+	"golang.org/x/text/unicode/norm"
 )
 
 const (
 	mediaDownloadMaxAssets  = 1000
 	mediaDownloadPageCap    = 10 << 20 // a metadata or listing answer past this is refused
 	mediaDownloadUnsizedCap = 1 << 30  // bounds a file with no listed size (a rendition)
+	mediaDownloadMaxName    = 255      // bytes in a file name, the limit of most disks
 )
 
 type mediaDownloadArgs struct {
@@ -53,9 +58,12 @@ func printMediaDownloadHelp(out *writer) {
 	out.outf("usage: bp media download <id>[,<id>...] [--collection <id>] [--out <dir>] [--transform 'w=800&fm=webp'] [--force]")
 	out.outf("")
 	out.outf("Saves each asset's file to --out (default: the working directory) under its file")
-	out.outf("name, one line per file; an existing file is kept unless --force. --collection adds")
-	out.outf("every asset of a media collection; --transform saves that image rendition instead")
-	out.outf("(docs/media/IMAGE-TRANSFORMS.md). At most %d assets a call; any failure exits non-zero.", mediaDownloadMaxAssets)
+	out.outf("name, one line per file; an existing file is kept unless --force. Names that differ")
+	out.outf("only in upper and lower case, or in how Unicode writes a letter (é in two encodings,")
+	out.outf("ß and ss), count as the same. Of two such files the later gets its id in front, or a")
+	out.outf("short name made from its id. --collection adds every asset of a media collection;")
+	out.outf("--transform saves that image rendition instead (docs/media/IMAGE-TRANSFORMS.md).")
+	out.outf("At most %d assets a call; any failure exits non-zero.", mediaDownloadMaxAssets)
 }
 
 func parseMediaDownloadArgs(tail []string) (mediaDownloadArgs, error) {
@@ -108,7 +116,7 @@ func parseMediaDownloadArgs(tail []string) (mediaDownloadArgs, error) {
 // control character or is too long. A plain-letters fm replaces the extension.
 func mediaDownloadName(original, id, fm string) string {
 	name := original[strings.LastIndexAny(original, `/\`)+1:]
-	if name == "" || strings.HasPrefix(name, ".") || strings.Contains(name, "..") || len(name) > 200 ||
+	if !filepath.IsLocal(name) || strings.HasPrefix(name, ".") || strings.Contains(name, "..") || len(name) > 200 ||
 		strings.ContainsFunc(name, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
 		name = id
 	}
@@ -119,8 +127,62 @@ func mediaDownloadName(original, id, fm string) string {
 	return name
 }
 
+// mediaDownloadNameKey is equal for two names bp counts as the same, on every
+// system: Unicode's rules for upper and lower case (so ß is ss and ﬁ is fi) and
+// for a letter encoded in two ways. A Mac disk often holds one file for both.
+func mediaDownloadNameKey(name string) string {
+	return norm.NFD.String(cases.Fold().String(norm.NFD.String(name)))
+}
+
+// mediaDownloadNames gives the files of one call their names. A name counts as
+// taken when its key is, or when this disk holds a file of the call under it.
+type mediaDownloadNames struct {
+	asked map[string]bool   // file names asked for, exactly as spelled
+	given map[string]string // asset id/name asked for -> the name it got
+	taken map[string]bool   // keys of the names given
+	saved []os.FileInfo
+}
+
+// pick keeps name if it can. A second asset of one name gets its id in front;
+// if that is taken or too long, the id and a number. An asset listed again asks
+// for its second name each time, so it is saved under two names at most.
+func (m *mediaDownloadNames) pick(dir, id, name string) string {
+	withID, ext := id+"-"+name, filepath.Ext(name)
+	if len(ext) > 20 {
+		ext = "" // not an extension, and the number must fit
+	}
+	if m.asked[name] {
+		name = withID
+	}
+	m.asked[name] = true
+	if got := m.given[id+"/"+name]; got != "" {
+		// A failed fetch reserved a name but left no file. Another asset may
+		// now own it under a spelling that this disk treats as the same.
+		st, err := os.Lstat(filepath.Join(dir, got))
+		if err == nil && slices.ContainsFunc(m.saved, func(f os.FileInfo) bool {
+			return f.Name() == got && os.SameFile(f, st)
+		}) {
+			return got
+		}
+	}
+	got := name
+	for n := 1; len(got) > mediaDownloadMaxName || m.isTaken(dir, got); n++ {
+		if got = withID; n > 1 {
+			got = id + "-" + strconv.Itoa(n) + ext
+		}
+	}
+	m.given[id+"/"+name], m.taken[mediaDownloadNameKey(got)] = got, true
+	return got
+}
+
+func (m *mediaDownloadNames) isTaken(dir, name string) bool {
+	st, err := os.Lstat(filepath.Join(dir, name))
+	return m.taken[mediaDownloadNameKey(name)] ||
+		err == nil && slices.ContainsFunc(m.saved, func(f os.FileInfo) bool { return os.SameFile(f, st) })
+}
+
 func safeMediaDownloadID(id string) bool {
-	return id != "" && !strings.HasPrefix(id, ".") && !strings.ContainsAny(id, "/\\\x00") && len(id) <= 200
+	return filepath.IsLocal(id) && !strings.HasPrefix(id, ".") && !strings.ContainsAny(id, "/\\\x00") && len(id) <= 200
 }
 
 // mediaDownloadGet reads one JSON answer into v; a body past 10 MB is refused.
@@ -178,6 +240,68 @@ func mediaDownloadCollection(ctx manifest.Context, dataset, id string) ([]mediaD
 	}
 }
 
+// mediaDownloadSave fetches one file into a new file beside dest and saves it
+// once whole. The new file is hidden, which mediaDownloadName never lets a name
+// be, and is only used if nothing has that name.
+func mediaDownloadSave(client *http.Client, pacer *mediaPacer, ctx manifest.Context, ws string, ref mediaBlobRef, dest string, force bool, link func(string, string) error) (error, int) {
+	part := filepath.Join(filepath.Dir(dest), ".bp-download-"+rand.Text())
+	f, err := os.OpenFile(part, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o666)
+	if err != nil {
+		return err, exitGeneric
+	}
+	defer os.Remove(part)
+	body, err, code := fetchBlobBody(client, pacer, strings.TrimRight(ctx.Server, "/"), ctx.Token, ws, ref)
+	if err != nil {
+		_ = f.Close()
+		return err, code
+	}
+	defer body.Close()
+	if _, _, err, code := writeBlob(body, ref, f); err != nil {
+		return err, code
+	}
+	if force {
+		return os.Rename(part, dest), exitGeneric
+	}
+	// Another download may have finished during the fetch. Link publishes
+	// the whole file without replacing a destination that now exists.
+	err = link(part, dest)
+	if err != nil && !errors.Is(err, os.ErrExist) {
+		err = mediaDownloadRename(part, dest)
+	}
+	if errors.Is(err, os.ErrExist) {
+		err = fmt.Errorf("%s already exists; --force overwrites it", dest)
+	}
+	return err, exitGeneric
+}
+
+// A disk without hard links still needs an exclusive claim on dest.
+// An interruption can leave an empty reservation, never a partial copy.
+func mediaDownloadRename(part, dest string) error {
+	f, err := os.OpenFile(dest, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	reserved, statErr := f.Stat()
+	err = f.Close()
+	if statErr != nil {
+		return statErr
+	}
+	ours := func() bool {
+		st, err := os.Lstat(dest)
+		return err == nil && st.Size() == 0 && os.SameFile(reserved, st)
+	}
+	if err == nil {
+		if !ours() {
+			return os.ErrExist
+		}
+		err = os.Rename(part, dest)
+	}
+	if err != nil && ours() {
+		_ = os.Remove(dest)
+	}
+	return err
+}
+
 // runMediaDownload is `bp media download`.
 func runMediaDownload(out *writer, g globals, ctx manifest.Context, tail []string) int {
 	if g.help {
@@ -228,14 +352,13 @@ func runMediaDownload(out *writer, g globals, ctx manifest.Context, tail []strin
 		project = "default"
 	}
 	client, pacer := newTransferClient(), newMediaPacer(defaultMediaRatePerMinute)
-	used := map[string]bool{}
+	names := mediaDownloadNames{asked: map[string]bool{}, given: map[string]string{}, taken: map[string]bool{}}
 	for _, as := range assets {
 		r := mediaDownloadResult{ID: as.ID, exit: exitGeneric}
 		name := mediaDownloadName(as.OriginalName, as.ID, q.Get("fm"))
-		if used[name] {
-			name = as.ID + "-" + name // two assets of one name in one call
+		if safeMediaDownloadID(as.ID) { // else it fails below
+			name = names.pick(a.out, as.ID, name)
 		}
-		used[name] = true
 		dest := filepath.Join(a.out, name)
 		ref := mediaBlobRef{path: as.Path, project: project, query: a.query, maxBytes: mediaDownloadUnsizedCap}
 		if as.Size != nil && a.query == "" {
@@ -245,13 +368,13 @@ func runMediaDownload(out *writer, g globals, ctx manifest.Context, tail []strin
 			r.Err = fmt.Sprintf("the server named an unsafe id or path %q", as.Path)
 		} else if statErr == nil && !a.force {
 			r.Err = dest + " already exists; --force overwrites it"
-		} else if _, _, err, code := fetchOneBlob(client, pacer, strings.TrimRight(ctx.Server, "/"), ctx.Token, ws, ref, dest+".partial"); err != nil {
+		} else if err, code := mediaDownloadSave(client, pacer, ctx, ws, ref, dest, a.force, os.Link); err != nil {
 			r.Err, r.exit = err.Error(), code
-		} else if err := os.Rename(dest+".partial", dest); err != nil {
-			_ = os.Remove(dest + ".partial")
-			r.Err = err.Error()
 		} else {
 			r.File = dest
+			if st, err := os.Lstat(dest); err == nil {
+				names.saved = append(names.saved, st)
+			}
 		}
 		results = append(results, r)
 		printMediaDownloadLine(out, r)
