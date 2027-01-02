@@ -28,7 +28,9 @@ import { render, waitFor, cleanup } from '@testing-library/react'
 // The REAL blog-starter island + its flagship seed — imported read-only from
 // the create-barkpark-app template tree. NEVER modified by this package.
 import { PortableDocSurface } from '../../../packages/create-barkpark-app/templates/blog-starter/app/posts/[slug]/portable-doc-surface'
+import { postText } from '../../../packages/create-barkpark-app/templates/blog-starter/lib/post-text'
 import { showcaseContent } from '../../../packages/create-barkpark-app/templates/blog-starter/seeds/showcase-content'
+import cloudSeed from '../../../../internal/provisioner/catalog/templates/blog-starter/seed-posts.json'
 
 // The revert-red guard: a copy of the island with the hydratePortableDoc call
 // removed. Proves the positive assertions below are protective, not vacuous.
@@ -94,6 +96,71 @@ function liveMermaidSvg(root: ParentNode): SVGSVGElement | null {
   if (svg.querySelectorAll('*').length === 0) return null
   return svg
 }
+
+describe('blog starter post bodies', () => {
+  it('shows only the body text after the first Studio block edit', () => {
+    const text = '<em>Cloud</em>\nSecond line'
+    // Studio keeps bound fields in blocks. Only free blocks go into body.
+    const post = {
+      slug: 'hello',
+      excerpt: 'Short preview',
+      body: { blocks: [], html: '' },
+      published_at: '2026-01-01',
+      blocks: [
+        { id: 'synth-f-slug-0', type: 'field-string', fieldName: 'slug', value: 'hello' },
+        { id: 'synth-f-excerpt-1', type: 'field-text', fieldName: 'excerpt', value: 'Short preview' },
+        { id: 'synth-f-body-2', type: 'field-text', fieldName: 'body', value: text },
+        {
+          id: 'synth-f-published_at-3',
+          type: 'field-string',
+          fieldName: 'published_at',
+          value: '2026-01-01',
+        },
+      ],
+    }
+    const { container, rerender } = render(
+      <PortableDocSurface body={post.body} fieldBlocks={post.blocks} />,
+    )
+    expect(container.textContent).toBe(text)
+    expect(container.querySelector('em')).toBeNull()
+
+    const blocks = [{ type: 'paragraph', content: [{ type: 'text', value: 'Local' }] }]
+    rerender(<PortableDocSurface blocks={blocks} body={post.body} fieldBlocks={post.blocks} />)
+    expect(container.textContent).toBe('Local')
+  })
+
+  it('reads the excerpt independently and respects cleared or invalid text', () => {
+    const excerpt = { type: 'field-text', fieldName: 'excerpt', value: 'Preview' }
+    const body = { type: 'field-text', fieldName: 'body', value: 'Article' }
+    const blocks = [excerpt, body]
+    expect(postText({ blocks }, 'excerpt')).toBe('Preview')
+    expect(postText({ blocks, excerpt: '' }, 'excerpt')).toBe('')
+    expect(postText({ blocks, body: 'Plain' }, 'body')).toBe('Plain')
+    expect(postText({ blocks: [excerpt] }, 'body')).toBeUndefined()
+    expect(postText({ blocks: [body, { ...body, value: null }] }, 'body')).toBeUndefined()
+  })
+
+  it('shows the plain text of each post seeded by the cloud catalog', () => {
+    expect(cloudSeed.mutations.length).toBeGreaterThan(0)
+    for (const { createOrReplace: post } of cloudSeed.mutations) {
+      expect(post.body).toBeTruthy()
+      const { container, unmount } = render(<PortableDocSurface {...post} />)
+      expect(container.textContent).toBe(post.body)
+      unmount()
+    }
+  })
+
+  it('shows markup as text when blocks are empty and prefers populated blocks', () => {
+    const body = '<em>Cloud</em>\nSecond line'
+    const { container, rerender } = render(<PortableDocSurface blocks={[]} body={body} />)
+    expect(container.textContent).toBe(body)
+    expect(container.querySelector('em')).toBeNull()
+
+    const blocks = [{ type: 'paragraph', content: [{ type: 'text', value: 'Local' }] }]
+    rerender(<PortableDocSurface blocks={blocks} body={body} />)
+    expect(container.textContent).toBe('Local')
+  })
+})
 
 describe('W6 blog-starter island hydration — real consuming-app surface', () => {
   it('the REAL island drives hydratePortableDoc: mermaid → live SVG AND asciicast → attached .ap-player', async () => {

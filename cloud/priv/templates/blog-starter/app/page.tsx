@@ -4,13 +4,13 @@ import { POSTS_PER_PAGE } from '../lib/queries'
 import { pageCount, resolvePageParam } from '../lib/page-param'
 import { Pagination } from './components/Pagination'
 import { formatDate } from '../lib/format-date'
+import { postText, type PostTextFields } from '../lib/post-text'
 import { slugOf, type SlugValue } from '../lib/slug'
 import { type RefValue } from '../lib/ref'
 
-interface Post {
+interface Post extends PostTextFields {
   _id: string
   title: string
-  excerpt?: string
   slug?: SlugValue
   publishedAt?: string
   author?: RefValue
@@ -57,6 +57,7 @@ export default async function HomePage({ searchParams }: HomeProps) {
         <ul className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
           {posts.map((post) => {
             const slug = slugOf(post.slug) ?? post._id
+            const excerpt = postText(post, 'excerpt')
             return (
               <li
                 key={post._id}
@@ -64,8 +65,8 @@ export default async function HomePage({ searchParams }: HomeProps) {
               >
                 <Link href={`/posts/${slug}`} className="block space-y-2">
                   <h2 className="text-lg font-medium">{post.title}</h2>
-                  {post.excerpt ? (
-                    <p className="text-sm text-slate-600 dark:text-slate-400">{post.excerpt}</p>
+                  {excerpt ? (
+                    <p className="text-sm text-slate-600 dark:text-slate-400">{excerpt}</p>
                   ) : null}
                   {formatDate(post.publishedAt) ? (
                     <p className="text-xs text-slate-500">
