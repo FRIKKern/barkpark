@@ -38,6 +38,14 @@ export interface BarkparkImage {
   asset?: { _ref?: string; _type?: string; url?: string };
 }
 
+/** A location with optional altitude. */
+export interface BarkparkGeopoint {
+  _type?: "geopoint";
+  lat: number;
+  lng: number;
+  alt?: number;
+}
+
 /** A reference value (no target generic). */
 export interface BarkparkReference {
   _ref: string;
