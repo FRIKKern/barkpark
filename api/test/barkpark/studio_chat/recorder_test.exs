@@ -83,6 +83,19 @@ defmodule Barkpark.StudioChat.RecorderTest do
     :ok
   end
 
+  # `:DOWN` tells the test that the recorder is dead, not that the Registry has
+  # dropped its entry: until the Registry handles the recorder's exit, `whereis/1`
+  # can still return the dead pid. The Registry answers this call only after the
+  # exits already in its mailbox, so there is no sleep and no retry here, and an
+  # entry that a live process holds still fails the assertion after it.
+  defp settle_registry do
+    for {_, partition, _, _} <- Supervisor.which_children(Barkpark.StudioChat.RecorderRegistry) do
+      :sys.get_state(partition)
+    end
+
+    :ok
+  end
+
   test "ensure/1 is idempotent — one recorder per session", %{sid: sid, recorder: recorder} do
     assert {:ok, ^recorder} = Recorder.ensure(%{session_id: sid, mode: "plan", resume: false})
     assert Recorder.whereis(sid) == recorder
@@ -289,6 +302,7 @@ defmodule Barkpark.StudioChat.RecorderTest do
     s = StudioChat.get_session(sid)
     assert s.status == "exited"
     assert s.pending_approvals == 0
+    settle_registry()
     assert Recorder.whereis(sid) == nil
   end
 
@@ -314,6 +328,7 @@ defmodule Barkpark.StudioChat.RecorderTest do
     assert_receive {:claude_chat_exit, :idle_reaped, _tail}
 
     assert StudioChat.get_session(other).status == "exited"
+    settle_registry()
     assert Recorder.whereis(other) == nil
   end
 
