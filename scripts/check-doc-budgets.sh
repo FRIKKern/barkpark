@@ -1365,14 +1365,12 @@ DISCOVERY_HEADER_RE='^<!-- doc-tier: (agent|human|cold) \| canonical-for: [A-Za-
 #   docs/api/error-envelope-migration.md
 #       2645B vs 500tok=2000B header, over by 645B (+32%)
 #
-# (c) FROZEN, near-miss -- agent-tier, over by <15% -- 11 doc(s)
+# (c) FROZEN, near-miss -- agent-tier, over by <15% -- 10 doc(s)
 #   Within one ordinary edit of its own header. Frozen rather than trimmed
 #   because a sub-15% trim made for CI is the kind of edit that removes a
 #   sentence someone needed; the next substantive edit to the file should
 #   carry it under and delete the row.
 #
-#   docs/ops/vercel-dns-connect.md
-#       12390B vs 2900tok=11600B header, over by 790B (+7%)
 #   docs/spec/bokbasen-api-contract.md
 #       39908B vs 9800tok=39200B header, over by 708B (+2%)
 #   docs/ops/bokbasen-go-live.md
@@ -1448,8 +1446,8 @@ DISCOVERY_HEADER_RE='^<!-- doc-tier: (agent|human|cold) \| canonical-for: [A-Za-
 # point -- the ceiling buys a REVIEWED LINE IN THE DIFF, not an impossibility.
 # What it removes is the silent path, where a freeze row is appended and the
 # only visible change is one digit that looks like bookkeeping.
-FREEZE_ROWS_CEILING=32
-FREEZE_ROWS_EXPECTED=32
+FREEZE_ROWS_CEILING=31
+FREEZE_ROWS_EXPECTED=31
 
 # APPEND-ONLY RECORDS. A byte ceiling on a file that grows by design is a gate
 # in front of the thing it is supposed to protect: docs/ops/break-glass-log.md
@@ -1496,7 +1494,6 @@ docs/ops/connectors-deploy.md 10694
 docs/ops/github-sync.md 8693
 docs/ops/mcp-serve-validation.md 13209
 docs/ops/npm-rollback-playbook.md 11433
-docs/ops/vercel-dns-connect.md 12390
 docs/plugins/codelists-byo.md 2081
 docs/search/ROADMAP.md 2809
 docs/setup/CLAUDE-CODE.md 12444
