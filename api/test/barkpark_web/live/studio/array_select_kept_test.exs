@@ -147,7 +147,8 @@ defmodule BarkparkWeb.Studio.ArraySelectKeptTest do
       |> form(form, %{"doc" => %{"arr" => ["", "a", "b", "true"]}})
       |> render_change(%{"_target" => ["doc", "arr"]})
 
-      assert stored(c, id)["arr"] == ["a", "b", "true"]
+      # The value that was ticked before keeps its type (task-d044767b9fb2b1f4).
+      assert stored(c, id)["arr"] == ["a", "b", true]
     end
 
     test "#{surface}: a row list's move down is saved", c do

@@ -469,7 +469,7 @@ defmodule BarkparkWeb.Studio.DeskFieldPasteTest do
     # Re-review of #26467: the form offers "2"; the paste refused it.
     test "a select whose options are numbers takes the values the form offers", c do
       view = desk(c)
-      assert changes(c, view, "level", clip("string", "2")) == %{"level" => {nil, "2"}}
+      assert changes(c, view, "level", clip("string", "2")) == %{"level" => {nil, 2}}
       refused(c, view, "level", clip("string", "9"), ~s(Value "9" is not allowed in "1,2,3"))
     end
 
