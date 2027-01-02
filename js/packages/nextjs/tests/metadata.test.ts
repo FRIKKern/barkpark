@@ -34,6 +34,61 @@ describe('barkparkMetadata', () => {
     expect(barkparkMetadata({ excerpt: 'e', description: 'd' }).description).toBe('e')
   })
 
+  it('uses the name on the page and share cards when the title is empty', () => {
+    const md = barkparkMetadata({ title: '', name: 'Ada' })
+    expect(md.title).toBe('Ada')
+    expect(md.openGraph).toMatchObject({ title: 'Ada' })
+    expect(md.twitter).toEqual({ card: 'summary', title: 'Ada' })
+  })
+
+  it('uses the name when the title contains only spaces', () => {
+    expect(barkparkMetadata({ title: '   ', name: 'Ada' }).title).toBe('Ada')
+  })
+
+  it('omits the title and Twitter card when the only title is blank', () => {
+    const md = barkparkMetadata({ title: '  ' })
+    expect(md).not.toHaveProperty('title')
+    expect(md.openGraph).not.toHaveProperty('title')
+    expect(md).not.toHaveProperty('twitter')
+  })
+
+  it.each(['', '  '])('keeps an explicit blank override %j', (title) => {
+    expect(barkparkMetadata({ title: 'About' }, { title })).toEqual({
+      title,
+      openGraph: { type: 'website', title },
+      twitter: { card: 'summary', title },
+    })
+  })
+
+  describe.each([{ eng: 'Hi' }, 42, null])('non-text value %j', (value) => {
+    // Fetched documents can have a different shape from the declared one.
+    const field = value as unknown as string
+
+    it('skips a non-text SEO title', () => {
+      expect(barkparkMetadata({ seo: { title: field }, title: 'About' }).title).toBe('About')
+    })
+
+    it('skips a non-text document title', () => {
+      expect(barkparkMetadata({ title: field, name: 'Ada' }).title).toBe('Ada')
+    })
+
+    it('omits a non-text name', () => {
+      expect(barkparkMetadata({ name: field })).not.toHaveProperty('title')
+    })
+  })
+
+  it('omits the title when the name is blank and no other title exists', () => {
+    expect(barkparkMetadata({ name: '  ' })).not.toHaveProperty('title')
+  })
+
+  it('keeps surrounding spaces in nonblank titles except for the SEO title', () => {
+    const title = '  About  '
+    expect(barkparkMetadata({}, { title }).title).toBe(title)
+    expect(barkparkMetadata({ seo: { title } }).title).toBe('About')
+    expect(barkparkMetadata({ title }).title).toBe(title)
+    expect(barkparkMetadata({ name: title }).title).toBe(title)
+  })
+
   it('uses the document description for the page and share cards when the excerpt is blank', () => {
     const md = barkparkMetadata({ title: 'About', excerpt: '   ', description: '  Our story  ' })
     expect(md.description).toBe('Our story')
