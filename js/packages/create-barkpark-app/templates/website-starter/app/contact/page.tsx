@@ -1,12 +1,20 @@
 'use client'
 
-import { useActionState } from 'react'
+import { useActionState, useState } from 'react'
 import { submitContact, type ContactFormState } from './actions'
 
 const initial: ContactFormState = { ok: false, message: '' }
 
 export default function ContactPage() {
   const [state, formAction, pending] = useActionState(submitContact, initial)
+  // React resets the form when the action returns, also with an error, and each
+  // field then goes back to its defaultValue. So the browser keeps what was sent
+  // until it is known to be sent. The server never hands the text back: that
+  // answer goes along with the next try, and the text would count twice against
+  // `bodySizeLimit` in next.config.mjs. Without JavaScript the fields are empty
+  // after an error.
+  const [tried, setTried] = useState<FormData | null>(null)
+  const kept = (field: string) => (state.ok ? '' : String(tried?.get(field) ?? ''))
 
   return (
     <div className="mx-auto max-w-lg space-y-6">
@@ -17,7 +25,11 @@ export default function ContactPage() {
         </p>
       </header>
 
-      <form action={formAction} className="space-y-4">
+      <form
+        action={formAction}
+        onSubmit={(event) => setTried(new FormData(event.currentTarget))}
+        className="space-y-4"
+      >
         {/* Honeypot: hidden from people and assistive tech, filled by bots
             (lib/contact-guard.ts). Leave it empty. */}
         <div aria-hidden="true" style={{ position: 'absolute', left: '-10000px' }}>
@@ -31,6 +43,7 @@ export default function ContactPage() {
           <input
             name="name"
             required
+            defaultValue={kept('name')}
             className="w-full rounded border border-slate-300 bg-white px-3 py-2 dark:border-slate-700 dark:bg-slate-900"
           />
         </label>
@@ -40,6 +53,7 @@ export default function ContactPage() {
             name="email"
             type="email"
             required
+            defaultValue={kept('email')}
             className="w-full rounded border border-slate-300 bg-white px-3 py-2 dark:border-slate-700 dark:bg-slate-900"
           />
         </label>
@@ -49,6 +63,7 @@ export default function ContactPage() {
             name="message"
             required
             rows={5}
+            defaultValue={kept('message')}
             className="w-full rounded border border-slate-300 bg-white px-3 py-2 dark:border-slate-700 dark:bg-slate-900"
           />
         </label>
