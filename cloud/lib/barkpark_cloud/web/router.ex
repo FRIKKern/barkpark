@@ -341,7 +341,7 @@ defmodule BarkparkCloud.Web.Router do
   alias BarkparkCloud.Sites
   alias BarkparkCloud.Sites.Forms
   alias BarkparkCloud.Sites.RollbackAttribution
-  alias BarkparkCloud.Web.{AppTokenWorkspace, Auth}
+  alias BarkparkCloud.Web.{AppTokenWorkspace, Auth, SiteFormsChange}
 
   # Recover the REAL client IP from X-Forwarded-For BEFORE anything reads
   # conn.remote_ip (peer_ip/1 → the device-auth `start:<ip>` rate bucket and the
@@ -12890,6 +12890,7 @@ defmodule BarkparkCloud.Web.Router do
   end
 
   # PUT /v1/sites/:id/forms {enabled: bool} → 200 {forms}
+  #   → the review, the no, and the refusals only this route has: `SiteFormsChange`
   #
   # The box write happens FIRST; the control plane's `forms_enabled` bit moves
   # only after the box accepted it, so the bit never names an endpoint the box
@@ -12898,28 +12899,26 @@ defmodule BarkparkCloud.Web.Router do
   # serving pages built without the form until it is rebuilt.
   put "/v1/sites/:id/forms" do
     with_team_site(conn, {:ability, "write"}, fn conn, site ->
-      case conn.body_params do
-        %{"enabled" => enabled} when is_boolean(enabled) ->
-          bp = Registry.get_barkpark(site.barkpark_id)
+      case SiteFormsChange.run(site, conn.body_params) do
+        {:ok, updated, bp, endpoint} ->
+          push_event(updated.team_id, "sites")
 
-          with {:ok, endpoint} <- Forms.put_endpoint(site, bp, enabled),
-               {:ok, updated} <- Registry.set_site_forms_enabled(site, enabled) do
-            push_event(updated.team_id, "sites")
+          json(conn, 200, %{
+            forms: forms_json(updated, bp, endpoint),
+            redeploy_needed: site.forms_enabled != endpoint.enabled
+          })
 
-            json(conn, 200, %{
-              forms: forms_json(updated, bp, endpoint),
-              redeploy_needed: site.forms_enabled != enabled
-            })
-          else
-            {:error, %Ecto.Changeset{} = cs} ->
-              json(conn, 422, %{error: "invalid", details: errors(cs)})
+        {:answer, status, body} ->
+          json(conn, status, body)
 
-            {:error, reason} ->
-              forms_refusal(conn, reason)
-          end
-
-        _ ->
+        :invalid ->
           json(conn, 422, %{error: "invalid", details: %{enabled: ["must be true or false"]}})
+
+        {:error, %Ecto.Changeset{} = cs} ->
+          json(conn, 422, %{error: "invalid", details: errors(cs)})
+
+        {:error, reason} ->
+          forms_refusal(conn, reason)
       end
     end)
   end

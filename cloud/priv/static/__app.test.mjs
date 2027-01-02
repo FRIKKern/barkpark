@@ -33392,6 +33392,9 @@ const CCHW65_MUST_ANSWER = [
   // the instance has no forms plugin; the inbox paints this sentence as its
   // own state, so a deletion must red here.
   "forms_unsupported",
+  // PUT /v1/sites/:id/forms: somebody else's change is in the way, or the read
+  // after the publish failed.
+  "publish_review_stale", "unpublished_changes", "publish_unconfirmed", "draft_left",
   // task-8b4a4776ba35a9cd: the 409 on /v1/billing/checkout for a team that already pays.
   "already_subscribed",
   // task-e4cdc0f2e7766e1a: the 409 on /v1/account/two-factor/enroll while 2FA is ON.
@@ -37085,6 +37088,18 @@ test("N-08: the status line tells the four enabled × accepting states apart", (
   assert.match(copies[0], /^On/);
   assert.match(copies[1], /^Off/);
   assert.match(copies[0], /redeploy/);
+
+  // A switch that did not move says where the forms stand, and claims "nothing
+  // was changed" only when the instance itself refused.
+  const refused = (status) => ({ ok: false, status: 502, data: { error: "instance_refused", status } });
+  assert.equal(hooks.formsToggleFailureCopy(refused(422), false), "Nothing was changed. Forms are still on.");
+  assert.equal(hooks.formsToggleFailureCopy(refused(422), true), "Nothing was changed. Forms are still off.");
+  assert.doesNotMatch(hooks.formsToggleFailureCopy(refused(500), false), /Nothing was changed/);
+  const conflict = (error) => hooks.formsToggleFailureCopy({ ok: false, status: 409, data: { error } }, false);
+  // The instance gives one answer for "changed" and "older than 30 minutes".
+  assert.match(conflict("publish_review_stale"), /^Your change was not made\..*changed.*or .*more than 30 minutes/);
+  assert.match(conflict("draft_left"), /^Your change was not made\..*draft of it may be in Studio/);
+  assert.match(conflict("unpublished_changes"), /^There are unpublished changes/);
 });
 
 test("N-08: export names the file after the slug and sends only ticked ids that are in the payload", () => {
@@ -37105,38 +37120,289 @@ test("N-08: forms_unsupported has curated copy (the console reader census keys o
 // The mount, driven: a fake #site-forms, a programmed fetch, and the shipped
 // loadSiteForms. Asserts the READ goes to this site's route and each outcome
 // paints its own state.
-async function formsMount(respond, site) {
+// `drive` gets the parts of the page that a click needs, and a way to wait.
+async function formsMount(respond, site, drive) {
   const priorDoc = sandbox.document;
   const priorFetch = sandbox.fetch;
-  const box = { innerHTML: "", querySelector: () => null, querySelectorAll: () => [] };
+  const priorLocation = sandbox.location;
+  const part = () => {
+    const on = {};
+    return {
+      hidden: true, disabled: false, innerHTML: "", listeners: on, attrs: {},
+      addEventListener: (type, fn) => { on[type] = fn; },
+      getAttribute(name) { return this.attrs[name]; },
+      setAttribute() {}, removeAttribute() {}, appendChild() {}, focus() {}, remove() {},
+      querySelector: () => part(), querySelectorAll: () => [],
+      classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
+      click() { if (!this.disabled) return on.click(); },
+    };
+  };
+  const ui = { root: part(), body: part(), go: part(), toggle: part(), toasts: part(), said: [] };
+  ui.toasts.appendChild = (el) => { ui.said.push(el.innerHTML || el.textContent || ""); };
+  // The site's page is the one shown, until `goTo` takes the person elsewhere.
+  ui.goTo = (hash) => { sandbox.location = { ...priorLocation, hash }; };
+  ui.goTo("#site/" + encodeURIComponent(site.id));
+  const box = { innerHTML: "", querySelectorAll: (sel) => {
+      if (!drive || sel !== "[data-forms-act]") return [];
+      ui.acts = [...box.innerHTML.matchAll(/<button[^>]*data-forms-act="[^>]*>/g)].map(([tag]) => {
+        const b = part();
+        for (const name of ["data-forms-act", "data-sub-id"]) b.attrs[name] = (new RegExp(name + '="([^"]*)"').exec(tag) || [])[1];
+        return b;
+      });
+      return ui.acts;
+    },
+    querySelector: (sel) => {
+      if (!drive || sel !== "[data-forms-toggle]") return null;
+      ui.toggle.attrs["data-forms-toggle"] = (/data-forms-toggle="(on|off)"/.exec(box.innerHTML) || [])[1];
+      return ui.toggle;
+    } };
   const calls = [];
-  sandbox.document = { ...priorDoc, querySelector: (sel) => (sel === "#site-forms" ? box : null) };
+  const mounts = { "#site-forms": box };
+  if (drive) Object.assign(mounts, { "#modal-root": ui.root, "#modal-body": ui.body, "#forms-review-go": ui.go, "#toast-stack": ui.toasts });
+  sandbox.document = { ...priorDoc, querySelector: (sel) => mounts[sel] || null, createElement: () => part(), activeElement: null };
   sandbox.fetch = (url, init) => {
-    calls.push({ url, method: init && init.method });
-    const [status, body] = respond(url, init);
-    return Promise.resolve({
+    calls.push({ url, method: init && init.method, body: init && init.body ? JSON.parse(init.body) : undefined });
+    return Promise.resolve(respond(url, init)).then(([status, body]) => ({
       ok: status >= 200 && status < 300, status,
       headers: { get: () => "application/json" },
       json: () => Promise.resolve(body),
-    });
+    }));
   };
   try {
+    const settle = async () => { for (let i = 0; i < 6; i += 1) await new Promise((r) => setImmediate(r)); };
     hooks.loadSiteForms(site);
-    for (let i = 0; i < 6; i += 1) await new Promise((r) => setImmediate(r));
-    return { box, calls };
+    await settle();
+    if (drive) await drive(ui, settle);
+    return { box, calls, ui };
   } finally {
+    sandbox.location = priorLocation;
     sandbox.document = priorDoc;
     sandbox.fetch = priorFetch;
   }
 }
 
-test("N-08: loadSiteForms reads THIS site's inbox and paints it", async () => {
+const FORMS_REVIEW = {
+  review: "signed.by.the.instance", draft_revision: "rev-7",
+  before: { title: "Form endpoint", content: { site: "blog", enabled: true, allowed_origins: ["https://a.example", "https://<old>.example"], fields: ["name", "phone"], note: "keep" } },
+  result: { title: "Form endpoint", content: { site: "blog", enabled: false, allowed_origins: ["https://a.example"], fields: ["name"], note: "" } },
+};
+
+test("N-08: loadSiteForms reads THIS site's inbox and paints it, and a change to live settings is shown whole before it is confirmed", async () => {
   const { box, calls } = await formsMount(() => [200, { forms: FORMS_ON, submissions: FORMS_SUBS, has_more: false }],
     { id: "site 1", slug: "blog", bootstrap_dataset: "production" });
   assert.deepEqual(calls.map((c) => c.method + " " + c.url), ["GET /v1/sites/site%201/forms"]);
   assert.match(box.innerHTML, /Form inbox/);
   assert.match(box.innerHTML, /data-forms-select="a"/);
   assert.equal(hooks.getFormsView().filter, "inbox");
+
+  // Every field on both sides, unchanged ones too, and what goes away.
+  const html = hooks.formsReviewHtml(FORMS_REVIEW, false);
+  const cells = [...html.matchAll(/<tr><th scope="row">([^<]*)<\/th><td>([^<]*)<\/td><td>([^<]*)<\/td><\/tr>/g)].map((m) => m.slice(1));
+  assert.deepEqual(cells, [
+    ["Accepts submissions", "Yes", "No"],
+    ["Addresses that may send", "https://a.example\nhttps://&lt;old&gt;.example", "https://a.example"],
+    ["Fields in the form", "name\nphone", "name"],
+    ["Site", "blog", "blog"],
+    ["note", "keep", "Empty text"],
+    ["Title", "Form endpoint", "Form endpoint"],
+  ]);
+  const gone = hooks.formsReviewHtml({ before: { title: null, content: { a: null, b: [] } }, result: { title: "T", content: {} } }, true);
+  assert.match(gone, /<th scope="row">a<\/th><td>Null<\/td><td>Not set<\/td>/);
+  assert.match(gone, /<th scope="row">b<\/th><td>Empty list<\/td><td>Not set<\/td>/);
+  // What a yes does to somebody else's change, and what it does not do to the pages.
+  assert.match(html, /replaces the left side, also what somebody else has published/);
+  assert.match(html, /stays on the site's pages until you redeploy/);
+  assert.match(gone, /appears on the site's pages when you redeploy/);
+
+  // The click only asks. Nothing is confirmed until the person presses the
+  // button in the dialog, and then exactly what was shown is sent back.
+  const site = { id: "s1", slug: "blog", bootstrap_dataset: "production" };
+  const OFF = { ...FORMS_ON, enabled: false, accepting: false };
+  let answer = [200, { forms: OFF, redeploy_needed: true }];
+  let review = FORMS_REVIEW;
+  let dropped = [200, { discarded: true }];
+  const server = (url, init) => {
+    if (init.method === "GET") return [200, { forms: FORMS_ON, submissions: [], has_more: false }];
+    const sent = JSON.parse(init.body);
+    if (sent.discard_draft) return dropped;
+    return sent.publishApproval ? answer : [409, { error: "publish_review_required", review }];
+  };
+  const puts = (calls) => calls.filter((c) => c.method === "PUT").map((c) => c.body);
+  const confirmed = { enabled: false, publishApproval: { review: "signed.by.the.instance", confirm: true } };
+
+  const yes = await formsMount(server, site, async (ui, settle) => {
+    ui.toggle.click(); await settle();
+    assert.equal(ui.root.hidden, false, "the review must open");
+    assert.match(ui.body.innerHTML, /Turn off forms\?/);
+    assert.equal(ui.said.length, 0, "nothing has happened yet");
+    ui.go.click(); await settle();
+    assert.equal(ui.root.hidden, true);
+  });
+  assert.deepEqual(puts(yes.calls), [{ enabled: false }, confirmed]);
+  assert.match(yes.ui.said.join(""), /Forms turned off/);
+
+  // A no sends no confirmation, and drops the draft this review saved.
+  const no = await formsMount(server, site, async (ui, settle) => {
+    ui.toggle.click(); await settle();
+    hooks.closeModal(); await settle();
+  });
+  assert.deepEqual(puts(no.calls), [{ enabled: false }, { discard_draft: "rev-7" }]);
+  assert.equal(no.ui.said.length, 0);
+
+  // A no that leaves a draft in Studio says so, whatever the reason.
+  const left = async () => (await formsMount(server, site, async (ui, settle) => {
+    ui.toggle.click(); await settle();
+    hooks.closeModal(); await settle();
+  })).ui.said.join("");
+  dropped = [200, { discarded: false }];
+  assert.match(await left(), /Your change was not made.*edited the draft.*still in Studio/s);
+  dropped = [502, { error: "instance_unreachable" }];
+  assert.match(await left(), /Your change was not made.*may still be in Studio/s);
+  review = { ...FORMS_REVIEW, draft_revision: null };
+  assert.match(await left(), /Your change was not made.*may still be in Studio/s);
+  // After a refused yes somebody may have published or removed that draft.
+  answer = [409, { error: "publish_review_stale" }];
+  const old = await formsMount(server, site, async (ui, settle) => {
+    ui.toggle.click(); await settle();
+    ui.go.click(); await settle();
+  });
+  assert.match(old.ui.said.join(""), /Your change was not made.*may still be in Studio/s);
+  assert.doesNotMatch(old.ui.said.join(""), /not removed/);
+  answer = [200, { forms: OFF, redeploy_needed: true }];
+  review = FORMS_REVIEW;
+  dropped = [200, { discarded: true }];
+
+  // Another dialog is open when the review comes: it stays, with what is in it.
+  const busy = await formsMount(server, site, async (ui, settle) => {
+    ui.toggle.click();
+    hooks.openModal("<p>half a sentence</p>"); await settle();
+    assert.equal(ui.body.innerHTML, "<p>half a sentence</p>");
+    assert.equal(ui.root.hidden, false);
+  });
+  assert.deepEqual(puts(busy.calls), [{ enabled: false }, { discard_draft: "rev-7" }]);
+  assert.match(busy.ui.said.join(""), /Your change was not made/);
+
+  // They have gone on to another site when an answer comes: that site stays on
+  // the screen, no dialog opens over it, and the toast names the site it means.
+  const shop = { id: "s9", slug: "shop", bootstrap_dataset: "production" };
+  const bare = { id: "s8", slug: "bare", bootstrap_dataset: null };
+  for (const next of [shop, bare]) {
+    const gone = await formsMount(server, site, async (ui, settle) => {
+      ui.toggle.click();
+      hooks.loadSiteForms(next); await settle();
+      assert.equal(ui.root.hidden, true, "no dialog over another site");
+    });
+    assert.deepEqual(puts(gone.calls), [{ enabled: false }, { discard_draft: "rev-7" }]);
+    assert.match(gone.ui.said.join(""), /Your change was not made \(blog\)/);
+    for (const said of [[200, { forms: OFF, redeploy_needed: true }], [409, { error: "publish_review_stale" }]]) {
+      answer = said;
+      const moved = await formsMount(server, site, async (ui, settle) => {
+        ui.toggle.click(); await settle();
+        ui.go.click(); hooks.closeModal();
+        hooks.loadSiteForms(next); await settle();
+      });
+      assert.equal(String(hooks.getFormsView().siteId), next.id, "the other site stays");
+      assert.equal(moved.calls.filter((c) => c.method === "GET" && c.url.includes("/s1/")).length, 1);
+      if (next === bare) assert.equal(moved.box.innerHTML, "");
+      assert.match(moved.ui.said.join(""), said[0] === 200 ? /Forms turned off \(blog\)/ : /turn off forms \(blog\)/);
+    }
+    // A read of the first site that comes late has no slot there either.
+    const late = await formsMount(server, site, async (ui, settle) => {
+      hooks.loadSiteForms(site);
+      hooks.loadSiteForms(next); await settle();
+    });
+    if (next === bare) assert.equal(late.box.innerHTML, "");
+  }
+  answer = [200, { forms: OFF, redeploy_needed: true }];
+
+  // On Billing or the list the inbox is hidden, not gone: no dialog opens over
+  // that page either, and the toast names the site.
+  for (const hash of ["#billing", "#sites"]) {
+    const away = await formsMount(server, site, async (ui, settle) => {
+      ui.toggle.click();
+      ui.goTo(hash); await settle();
+      assert.equal(ui.root.hidden, true, "no dialog over " + hash);
+    });
+    assert.deepEqual(puts(away.calls), [{ enabled: false }, { discard_draft: "rev-7" }]);
+    assert.match(away.ui.said.join(""), /Your change was not made \(blog\)/);
+  }
+
+  // A submission marked as seen, and gone on before the answer: it went through,
+  // so nothing says that it failed, and the other site's inbox stays as it was.
+  const seen = { ...FORMS_SUBS[0], state: "seen" };
+  const mine = FORMS_SUBS[0];
+  const theirs = { ...mine, fields: { name: "Another site" } };
+  let patched = [200, { submission: seen }];
+  const inbox = (url, init) => init.method === "PATCH" ? patched
+    : [200, { forms: FORMS_ON, submissions: [url.includes("/s1/") ? mine : theirs], has_more: false }];
+  const mark = async (then) => formsMount(inbox, site, async (ui, settle) => {
+    const b = ui.acts.find((x) => x.attrs["data-forms-act"] === "seen");
+    assert.equal(b.attrs["data-sub-id"], String(mine.id));
+    b.click();
+    await then(ui, settle); await settle();
+  });
+  const rows = () => JSON.parse(JSON.stringify(hooks.getFormsView().data && hooks.getFormsView().data.submissions));
+  for (const next of [shop, bare]) {
+    // The answer comes before the other site's rows are read, and after.
+    for (const late of [false, true]) {
+      let answerNow;
+      patched = late ? new Promise((done) => { answerNow = () => done([200, { submission: seen }]); }) : [200, { submission: seen }];
+      const gone = await mark(async (ui, settle) => {
+        hooks.loadSiteForms(next);
+        if (late) { await settle(); answerNow(); }
+      });
+      assert.equal(gone.calls.filter((c) => c.method === "PATCH").length, 1);
+      assert.deepEqual(gone.ui.said, [], "it went through, to " + next.slug);
+      assert.equal(String(hooks.getFormsView().siteId), next.id);
+      assert.deepEqual(rows(), next === bare ? null : [theirs]);
+      if (next === bare) assert.equal(gone.box.innerHTML, "");
+    }
+  }
+  patched = [200, { submission: seen }];
+  // Away and back before the answer: no failure, and the rows are read again.
+  const back = await mark(() => { hooks.loadSiteForms(shop); hooks.loadSiteForms(site); });
+  assert.deepEqual(back.ui.said, []);
+  assert.equal(back.calls.filter((c) => c.method === "GET" && c.url.includes("/s1/")).length, 3, "first, on the way back, and after the answer");
+  // Still here: the row changes. And a real failure is still told, by name.
+  assert.deepEqual((await mark(() => {})).ui.said, []);
+  assert.deepEqual(rows(), [seen]);
+  patched = [502, { error: "instance_unreachable" }];
+  assert.match((await mark(() => { hooks.loadSiteForms(bare); })).ui.said.join(""), /Couldn.{1,5}t update the submission \(blog\)/);
+
+  // And a dialog that takes the review's place counts as a no.
+  const replaced = await formsMount(server, site, async (ui, settle) => {
+    ui.toggle.click(); await settle();
+    hooks.openModal("<p>other</p>"); await settle();
+  });
+  assert.deepEqual(puts(replaced.calls), [{ enabled: false }, { discard_draft: "rev-7" }]);
+
+  // Changed meanwhile: told so, no second try by itself, and the page is read again.
+  answer = [409, { error: "publish_review_stale" }];
+  const stale = await formsMount(server, site, async (ui, settle) => {
+    ui.toggle.click(); await settle();
+    ui.go.click(); await settle();
+  });
+  assert.deepEqual(puts(stale.calls), [{ enabled: false }, confirmed, { discard_draft: "rev-7" }]);
+  assert.match(stale.ui.said.join(""), /Your change was not made/);
+  assert.doesNotMatch(stale.ui.said.join(""), /still be in Studio/);
+  assert.equal(stale.calls.at(-1).method, "GET");
+
+  // "Nothing was changed" never hides a draft that is left.
+  answer = [502, { error: "instance_refused", status: 403 }];
+  dropped = [502, { error: "instance_refused", status: 403 }];
+  const refusedYes = await formsMount(server, site, async (ui, settle) => {
+    ui.toggle.click(); await settle();
+    ui.go.click(); await settle();
+  });
+  assert.match(refusedYes.ui.said.join(""), /Nothing was changed\. Forms are still on\..*may still be in Studio/);
+
+  // The toast says what the instance holds, not what the button asked for.
+  answer = [200, { forms: FORMS_ON, redeploy_needed: false }];
+  const other = await formsMount(server, site, async (ui, settle) => {
+    ui.toggle.click(); await settle();
+    ui.go.click(); await settle();
+  });
+  assert.match(other.ui.said.join(""), /Forms turned on/);
 });
 
 test("N-08: loadSiteForms paints forms_unsupported and a fault as themselves, never as empty", async () => {
