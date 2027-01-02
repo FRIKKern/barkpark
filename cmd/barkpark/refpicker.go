@@ -237,7 +237,7 @@ func (m *model) moveRefCursor(delta int) {
 // chosenRow finds the row the arrows chose in the rows shown now, by id: its
 // number changes with the search. False when no row was chosen or it is hidden.
 func (p refPickerState) chosenRow() (int, bool) {
-	if !p.moved || p.noMatches() {
+	if !p.moved {
 		return 0, false
 	}
 	if p.chosen == "" {
@@ -251,16 +251,20 @@ func (p refPickerState) chosenRow() (int, bool) {
 	return 0, false
 }
 
-// setRefFilter changes the search. The cursor stays on the row the arrows
-// chose. Without one, or once new text hides it, the cursor is on the first
-// match while there is text, and back on the row it came from when the text is
-// gone: enter must not swap in a value nobody chose.
+// setRefFilter keeps the row the arrows chose until a search matches other
+// rows but hides that one. Without a choice, show the first match and return
+// to the starting row when the search is cleared.
 func (m *model) setRefFilter(filter string) {
 	p := &m.refPicker
 	if p.filter == "" {
 		p.home, p.moved = p.cursor, false
 	}
 	p.filter = filter
+	if p.moved && p.noMatches() {
+		// Wait for results before deciding whether to forget the choice.
+		p.cursor = 1
+		return
+	}
 	if row, ok := p.chosenRow(); ok {
 		p.cursor = row
 		return
