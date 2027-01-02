@@ -22,6 +22,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url))
  *   app/robots.ts                          docker-compose.yml
  *   lib/format-date.ts                     docker-compose.override.yml.example
  *   lib/slug.ts                            lib/resolve-server-token.ts
+ *   lib/site-url.ts                        lib/ref.ts
  *   seeds/write.ts
  *
  * Everything else stays in the starter dir because it is INTENTIONALLY VARIANT

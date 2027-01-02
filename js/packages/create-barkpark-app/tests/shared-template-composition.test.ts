@@ -103,6 +103,7 @@ describe('shared template composition', () => {
         'lib/format-date.ts',
         'lib/ref.ts',
         'lib/resolve-server-token.ts',
+        'lib/site-url.ts',
         'lib/slug.ts',
         'next.config.mjs',
         'package.json.tmpl',
@@ -115,7 +116,7 @@ describe('shared template composition', () => {
 
   it('every shared file is byte-identical between the two generated apps', async () => {
     const sharedRels = (await listFiles(SHARED_DIR)).map(destRel)
-    expect(sharedRels.length).toBe(18)
+    expect(sharedRels.length).toBe(19)
 
     const differing: string[] = []
     for (const rel of sharedRels) {
