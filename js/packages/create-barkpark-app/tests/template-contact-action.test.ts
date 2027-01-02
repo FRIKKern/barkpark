@@ -1,36 +1,16 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import os from 'node:os'
+import ts from 'typescript'
+import { scaffold } from '../src/scaffold'
 
 import {
   SUBMISSION_FAILED_MESSAGE,
   publicSubmissionMessage,
   serverLogDetail,
 } from '../templates/website-starter/lib/submission-error'
-
-/**
- * Shipped bug, two halves, both on the same anonymous surface — the contact
- * form of a freshly scaffolded website-starter.
- *
- * HALF ONE — it could never work. `app/contact/actions.ts` built
- * `defineActions({ client: barkparkClient })`, and `barkpark.config.ts` builds
- * that client with `createClient({ projectUrl, dataset, apiVersion })` and NO
- * token. `POST /v1/data/mutate/:dataset` always requires one (anonymous callers
- * may read a public dataset, never write to it), so every submission on a fresh
- * scaffold failed. The READ path in the same template already resolves a server
- * token (`lib/barkpark.ts` -> `createBarkparkServer({ serverToken:
- * resolveServerToken(process.env) })`); the write path now follows it.
- *
- * HALF TWO — the failure leaked. The catch returned
- * `Submission failed: ${err.message}` straight into the rendered page. On this
- * path `err.message` is the raw upstream answer, which can name the API host,
- * the dataset, workspace/project slugs, schema fields, or why a bearer token was
- * rejected — handed to an anonymous visitor.
- *
- * The message helper is imported from the TEMPLATE itself, so this cannot pass
- * against a template that has drifted back.
- */
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const SITE = path.resolve(HERE, '..', 'templates', 'website-starter')
@@ -105,22 +85,112 @@ describe('serverLogDetail: the operator DOES get the detail', () => {
   })
 })
 
-describe('the contact Server Action carries a write credential', () => {
-  it('exists and is a server module', async () => {
-    const src = await fs.readFile(ACTIONS, 'utf8')
-    expect(src.length).toBeGreaterThan(200) // the read is real
-    expect(src).toContain("'use server'")
-    expect(src).toContain('defineActions')
-    expect(src).toContain('createDoc')
+// Vitest does not enforce the React Server Components boundary. Check the
+// runtime imports against the built entries Next sees, including tsup's banners.
+async function checkServerImports(file: string) {
+  const source = await fs.readFile(file, 'utf8')
+  expect(source).toMatch(/^['"]use server['"]/)
+  const { outputText } = ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
   })
+  const sdk = path.resolve(HERE, '../../nextjs')
+  const pkg = JSON.parse(await fs.readFile(path.join(sdk, 'package.json'), 'utf8')) as {
+    exports: Record<string, { import: { default: string } }>
+  }
+  const imports = ts.preProcessFile(outputText).importedFiles
+  expect(imports.some(({ fileName }) => fileName === 'next/headers')).toBe(true)
+  for (const { fileName } of imports) {
+    if (!fileName.startsWith('@barkpark/nextjs/')) continue
+    const entry = pkg.exports[fileName.replace('@barkpark/nextjs', '.')]!.import.default
+    const bundle = await fs.readFile(path.join(sdk, entry), 'utf8')
+    expect(bundle.slice(0, 32), `${fileName} (${entry}) is a client module`).not.toMatch(
+      /^['"]use client['"]/,
+    )
+  }
+}
 
-  it('passes a token to the client it hands defineActions', async () => {
-    const src = await fs.readFile(ACTIONS, 'utf8')
-    // The precedent the read path set: resolveServerToken(process.env).
-    expect(src).toContain('resolveServerToken')
-    expect(src).toContain('token:')
-    // The exact shipped defect: a tokenless client handed straight to defineActions.
-    expect(src).not.toMatch(/defineActions\(\{\s*client:\s*barkparkClient,?\s*\}\)/)
+vi.mock('next/headers', () => ({ headers: async () => new Headers() }))
+const revalidateBarkpark = vi.fn()
+vi.mock('@barkpark/nextjs/revalidate', () => ({ revalidateBarkpark }))
+vi.mock('@barkpark/core', () => {
+  const core = new URL('../../core/dist/index.mjs', import.meta.url).href
+  return import(/* @vite-ignore */ core)
+})
+
+type State = { ok: boolean; message: string }
+type Action = { submitContact: (previous: State, form: FormData) => Promise<State> }
+
+describe('the contact Server Action', () => {
+  it('sends one authenticated contact and checks the write result', async () => {
+    const targetDir = await fs.mkdtemp(path.join(os.tmpdir(), 'cba-contact-'))
+    const send = vi.fn<typeof fetch>()
+    vi.stubGlobal('fetch', send)
+    vi.stubEnv('BARKPARK_API_URL', 'https://cms.example.test')
+    vi.stubEnv('BARKPARK_DATASET', 'inbox')
+    vi.stubEnv('BARKPARK_SERVER_TOKEN', 'fixture-write-token')
+    try {
+      await scaffold({ template: 'website-starter', targetDir, projectName: 'site', pmCommand: 'npm' })
+      const file = path.join(targetDir, 'app/contact/actions.ts')
+      await checkServerImports(file)
+      const { submitContact } = (await import(/* @vite-ignore */ pathToFileURL(file).href)) as Action
+      const config = pathToFileURL(path.join(targetDir, 'barkpark.config.ts')).href
+      const { barkparkClient } = await import(/* @vite-ignore */ config)
+      expect(barkparkClient.config.token).toBeUndefined()
+      const initial = { ok: false, message: '' }
+      const thanks = { ok: true, message: 'Thanks — we’ll be in touch.' }
+      const form = new FormData()
+      form.set('name', ' Ada ')
+      form.set('email', 'ada@example.test')
+      form.set('message', ' Please call me. ')
+
+      form.set('bp_hp', 'spam')
+      expect(await submitContact(initial, form)).toEqual(thanks)
+      expect(send).not.toHaveBeenCalled()
+      form.set('bp_hp', '')
+
+      send.mockResolvedValueOnce(
+        Response.json({
+          transactionId: 'tx1',
+          results: [{ id: 'c1', operation: 'create', document: { _id: 'c1', _type: 'contact' } }],
+        }),
+      )
+      expect(await submitContact(initial, form)).toEqual(thanks)
+      expect(send).toHaveBeenCalledTimes(1)
+      const [url, init] = send.mock.calls[0]!
+      expect(url).toBe('https://cms.example.test/v1/data/mutate/inbox')
+      expect(init?.method).toBe('POST')
+      expect(new Headers(init?.headers).get('authorization')).toBe('Bearer fixture-write-token')
+      expect(JSON.parse(String(init?.body))).toEqual({
+        mutations: [
+          {
+            create: {
+              _type: 'contact',
+              name: 'Ada',
+              email: 'ada@example.test',
+              message: 'Please call me.',
+              receivedAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/),
+            },
+          },
+        ],
+      })
+      expect(revalidateBarkpark).toHaveBeenCalledWith(
+        expect.objectContaining({ dataset: 'inbox', doc_id: 'c1', type: 'contact' }),
+      )
+
+      send.mockResolvedValueOnce(Response.json({ transactionId: 'tx2', results: [] }))
+      const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+      expect(await submitContact(initial, form)).toEqual({
+        ok: false,
+        message: SUBMISSION_FAILED_MESSAGE,
+      })
+      expect(log).toHaveBeenCalled()
+      expect(revalidateBarkpark).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.restoreAllMocks()
+      vi.unstubAllEnvs()
+      vi.unstubAllGlobals()
+      await fs.rm(targetDir, { recursive: true, force: true })
+    }
   })
 
   it('does not interpolate the upstream error into what it returns', async () => {
