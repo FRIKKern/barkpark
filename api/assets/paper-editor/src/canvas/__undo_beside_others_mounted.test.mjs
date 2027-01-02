@@ -1426,10 +1426,24 @@ await run([
     for (let i = 1; i < 19; i++) time();
     const last = time();
     assert.ok(last < 15 + 6 * first, `each change took ${first.toFixed(1)} ms at first, ${last.toFixed(1)} ms after 2000`);
-    const start = performance.now();
-    p.canvas.undo();
-    assert.deepEqual(shown(p.canvas)[0], "one");
-    assert.ok(performance.now() - start < 120 + 20 * first, `undo took ${(performance.now() - start).toFixed(0)} ms`);
+    const undo = ({ canvas }) => {
+      const start = performance.now();
+      canvas.undo();
+      assert.deepEqual(shown(canvas)[0], "one");
+      return performance.now() - start;
+    };
+    const many = undo(p);
+    // The same undo after three changes, on a page of its own and after the one the limit is for.
+    p.canvas.remove();
+    const q = await open();
+    q.write(0, "mine");
+    await saved();
+    for (const word of ["a", "ab", "abc"]) q.canvas.applyServerBlocks([{ ...q.canvas.blocks[0] }, paragraph("p2", `two ${word}`), q.canvas.blocks[2]]);
+    q.editor.view.dom.blur();
+    const few = undo(q);
+    const { ImageOS = "unknown", ImageVersion = "unknown" } = process.env; // set by GitHub on its own machines
+    console.log(`TIMES undo after 3 changes ${few.toFixed(1)} ms, after 2000 ${many.toFixed(1)} ms, each change ${first.toFixed(1)} ms, image ${ImageOS} ${ImageVersion}`);
+    assert.ok(many < 120 + 20 * first, `undo took ${many.toFixed(0)} ms`);
   }],
   ["the history library keeps its steps the way this file reads them", async () => {
     const p = await open();
