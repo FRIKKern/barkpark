@@ -9,11 +9,13 @@
 //
 // The rule pinned here: in either starter, a variable assigned from a
 // one-page `getDocs(...)` is never `.filter(...)`ed.
-import { describe, it, expect } from 'vitest'
+import { afterAll, beforeAll, describe, it, expect, vi } from 'vitest'
 import { promises as fs } from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { AVAILABLE_TEMPLATES, SHARED_TEMPLATE_DIR } from '../src/constants'
+import { scaffold } from '../src/scaffold'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const TEMPLATES_DIR = path.resolve(HERE, '..', 'templates')
@@ -55,5 +57,111 @@ describe('starter pages filter the whole type, not its first page', () => {
       const src = await fs.readFile(path.join(TEMPLATES_DIR, 'blog-starter', rel), 'utf8')
       expect(src, rel).toMatch(/await getAllDocs<Post>\('post'(, POST_ORDER)?\)/)
     }
+  })
+})
+
+// Run the scaffolded pages. Keep just the children of each JSX element.
+vi.mock('server-only', () => ({}))
+vi.mock('next/link', () => ({ default: 'a' }))
+vi.mock('next/navigation', () => ({ notFound: vi.fn() }))
+vi.mock('@barkpark/nextjs', () => ({}))
+vi.mock('@barkpark/core', () => ({
+  createClient: () => ({}),
+  makeFilterExpression: (field: string, op: string, value: string) => ({ field, op, value }),
+}))
+vi.mock('@barkpark/nextjs/server', () => ({
+  createBarkparkServer: () => ({ barkparkFetch: fetchPage }),
+}))
+
+type Query = { filters: unknown[]; limit: number; offset: number; order: string }
+const posts = vi.fn<(query: Query) => unknown>()
+function fetchPage({ type, query }: { type: string; query: Query }) {
+  if (type === 'post') return { result: posts(query) }
+  if (type === 'author') return { result: { _id: 'ada', name: 'Ada' } }
+  return { result: { documents: [{ _id: 'oak', slug: 'tree', title: 'Oak' }] } }
+}
+
+describe('blog archive pages', () => {
+  let dir: string
+  beforeAll(async () => {
+    vi.stubGlobal('React', {
+      createElement: (_: unknown, props: unknown, ...children: unknown[]) => children,
+    })
+    dir = await fs.mkdtemp(path.join(os.tmpdir(), 'blog-archive-'))
+    await scaffold({ template: 'blog-starter', targetDir: dir, projectName: 'garden', pmCommand: 'npm' })
+  })
+
+  afterAll(() => {
+    vi.unstubAllGlobals()
+  })
+
+  async function read(route: string) {
+    const page = await import(path.join(dir, 'app', route, 'page.tsx'))
+    const rendered = await page.default({ params: Promise.resolve({ id: 'ada', slug: 'tree' }) })
+    return rendered.flat(Infinity).join(' ')
+  }
+
+  it.each([
+    ['authors/[id]', { field: '_references', op: 'eq', value: 'ada' }],
+    ['tags/[slug]', { field: 'tags', op: 'has', value: 'oak' }],
+  ] as const)('%s finds the only match at post 50,001 with one post query', async (route, filter) => {
+    const last = { _id: 'last', title: 'Last post', author: { _ref: 'ada' }, tags: ['oak'] }
+    const other = { _id: 'other', title: 'Other post', tags: ['ada'] }
+    const all = [...Array<unknown>(49_999).fill({}), other, last]
+    posts.mockReset().mockImplementation(({ filters, offset, limit }) => {
+      const matches = filter.value === 'ada' ? [other, last] : [last]
+      const hits = filters.length ? matches : all
+      const documents = hits.slice(offset, offset + limit)
+      return { documents, offset, hasMore: offset + documents.length < hits.length }
+    })
+    const text = await read(route)
+    expect(text).toContain('Last post')
+    expect(text).not.toContain('Other post')
+    expect(posts).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ filters: [filter] }))
+  })
+
+  it('keeps reading when the reference query itself exceeds the sitemap limit', async () => {
+    posts.mockReset().mockImplementation(({ offset, limit }) => ({
+      documents: offset < 50_000
+        ? Array(limit).fill({ tags: ['ada'] })
+        : [{ _id: 'last', title: 'Match beyond cap', author: 'ada' }],
+      offset,
+      hasMore: offset < 50_000,
+    }))
+    expect(await read('authors/[id]')).toContain('Match beyond cap')
+  })
+
+  it('follows short pages of references and keeps publication order', async () => {
+    posts.mockReset().mockImplementation(({ offset }) => ({
+      documents: [{ _id: String(offset), title: offset ? 'Older' : 'Newer', author: 'ada' }],
+      offset,
+      hasMore: offset === 0,
+    }))
+    expect(await read('authors/[id]')).toContain('Newer Older')
+    expect(posts.mock.calls.map(([q]) => q.offset)).toEqual([0, 1])
+    for (const [q] of posts.mock.calls) {
+      expect(q.order).toMatch(/^publishedAt:desc,_createdAt:desc/)
+    }
+  })
+
+  it.each([
+    { documents: [], offset: 0, hasMore: true },
+    { documents: [], offset: 0 },
+    { documents: [], offset: 1, hasMore: false },
+  ])('rejects an incomplete answer instead of reporting no posts (%j)', async (result) => {
+    posts.mockReset().mockReturnValue(result)
+    await expect(read('tags/[slug]')).rejects.toThrow(/incomplete/i)
+  })
+
+  it('still stops the sitemap at 50,000 posts', async () => {
+    posts.mockReset().mockImplementation(({ limit, offset }) => ({
+      documents: Array.from({ length: limit }, (_, i) => ({ slug: 'post-' + (offset + i) })),
+      offset,
+      hasMore: offset + limit < 50_001,
+    }))
+    const sitemap = await import(path.join(dir, 'app/sitemap.ts'))
+    const entries: { url: string }[] = await sitemap.default()
+    expect(entries.filter(({ url }) => url.includes('/posts/'))).toHaveLength(50_000)
+    expect(posts).toHaveBeenCalledTimes(50)
   })
 })

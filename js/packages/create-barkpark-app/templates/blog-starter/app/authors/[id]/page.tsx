@@ -1,7 +1,7 @@
 import type { Metadata } from 'next'
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
-import { POST_ORDER, getAllDocs, getDocById } from '../../../lib/barkpark'
+import { POST_ORDER, getDocById, matchingReference } from '../../../lib/barkpark'
 import { slugOf, type SlugValue } from '../../../lib/slug'
 import { refOf, type RefValue } from '../../../lib/ref'
 
@@ -47,10 +47,9 @@ export default async function AuthorPage({
   const author = await getDocById<Author>('author', id)
   if (!author) notFound()
 
-  // Every post, not one page: getDocs reads the query route's default page
-  // (100 rows), so filtering it here dropped every match past the first 100.
-  const allPosts = await getAllDocs<Post>('post', POST_ORDER)
-  const posts = allPosts.filter((p) => refOf(p.author) === id)
+  const getAllDocs = matchingReference('author', id)
+  const candidates = await getAllDocs<Post>('post', POST_ORDER)
+  const posts = candidates.filter((p) => refOf(p.author) === id)
 
   return (
     <div className="space-y-8">

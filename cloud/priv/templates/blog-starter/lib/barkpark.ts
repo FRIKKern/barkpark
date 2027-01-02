@@ -71,6 +71,38 @@ export async function getDocs<T>(
 // yet leads the list instead of disappearing from it.
 export const POST_ORDER = 'publishedAt:desc,_createdAt:desc'
 
+// Both filters accept bare IDs and {_ref} objects. A scalar author can be
+// stored either way, so query all references and check the field on the page.
+export function matchingReference(field: 'author' | 'tags', id: string) {
+  const filter = field === 'tags'
+    ? makeFilterExpression('tags', 'has', id)
+    : makeFilterExpression('_references', 'eq', id)
+
+  return async function getAllDocs<T>(type: string, order: string): Promise<T[]> {
+    const docs: T[] = []
+    for (;;) {
+      const offset = docs.length
+      const { result } = await barkparkFetch<QueryEnvelope<T>>({
+        type,
+        // Break ties even when a batch of posts shares both timestamps.
+        query: { filters: [filter], limit: 1000, offset, order: order + ',_id:asc' },
+      })
+      // A clamped offset would repeat a page. Let the error boundary offer
+      // a retry rather than presenting a partial archive as an empty one.
+      if (
+        !Array.isArray(result?.documents) ||
+        result.offset !== offset ||
+        typeof result.hasMore !== 'boolean' ||
+        (result.hasMore && result.documents.length === 0)
+      ) {
+        throw new Error('Incomplete post query')
+      }
+      docs.push(...result.documents)
+      if (!result.hasMore) return docs
+    }
+  }
+}
+
 // The sitemap protocol's per-file URL cap.
 export const SITEMAP_MAX_URLS = 50_000
 
